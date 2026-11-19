@@ -1,5 +1,5 @@
 #
-# Copyright (C) 2022-2025 Intel Corporation
+# Copyright (C) 2022-2026 Intel Corporation
 #
 # SPDX-License-Identifier: MIT
 #
@@ -169,6 +169,7 @@ set(SOURCES
     ${INTERFACE_HEADERS_DIRECTORY}/aubstream/page_info.h
     ${INTERFACE_HEADERS_DIRECTORY}/aubstream/shared_mem_info.h
     ${INTERFACE_HEADERS_DIRECTORY}/aubstream/physical_allocation_info.h
+    ${INTERFACE_HEADERS_DIRECTORY}/aubstream/tbx_connection.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
 )
 

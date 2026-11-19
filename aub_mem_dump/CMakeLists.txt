@@ -55,6 +55,8 @@ add_library(${PROJECT_NAME} STATIC
             ${CMAKE_CURRENT_SOURCE_DIR}/settings.h
             ${CMAKE_CURRENT_SOURCE_DIR}/settings_reader.h
             ${CMAKE_CURRENT_SOURCE_DIR}/settings_reader.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/tbx_connection_imp.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/tbx_connection_imp.h
             ${CMAKE_CURRENT_SOURCE_DIR}/tbx_proto.h
             ${CMAKE_CURRENT_SOURCE_DIR}/tbx_sockets.h
             ${CMAKE_CURRENT_SOURCE_DIR}/tbx_sockets_imp.cpp

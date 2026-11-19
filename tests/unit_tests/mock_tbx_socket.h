@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 Intel Corporation
+ * Copyright (C) 2022-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -24,5 +24,18 @@ struct MockTbxSocketsImp : public TbxSocketsImp {
     MOCK_METHOD2(sendWriteData, bool(const void *buffer, size_t sizeInBytes));
     MOCK_METHOD2(getResponseData, bool(void *buffer, size_t sizeInBytes));
     MOCK_METHOD0(close, void(void));
+};
+
+struct MockTbxConnectionSocket : public MockTbxSocketsImp {
+    MockTbxConnectionSocket(uint32_t &destructorCount) : destructorCount(destructorCount) {}
+    ~MockTbxConnectionSocket() {
+        ++destructorCount;
+    }
+    MockTbxConnectionSocket(const MockTbxConnectionSocket &) = delete;
+    MockTbxConnectionSocket &operator=(const MockTbxConnectionSocket &) = delete;
+    MockTbxConnectionSocket(MockTbxConnectionSocket &&) = delete;
+    MockTbxConnectionSocket &operator=(MockTbxConnectionSocket &&) = delete;
+
+    uint32_t &destructorCount;
 };
 } // namespace aub_stream
