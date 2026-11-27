@@ -356,7 +356,9 @@ void HardwareContextImp::submitBatchBuffer(uint64_t gfxAddress, bool overrideRin
 
     auto lock = csTraits.obtainUniqueLock();
 
-    csTraits.gpu->invalidateTLB(stream, contextId, false);
+    if (globalSettings->EnablePreSubmitTlbInv.get()) {
+        csTraits.gpu->invalidateTLB(stream, contextId, false);
+    }
 
     submitContextsAndMarkSubmitted();
 }
