@@ -32,6 +32,7 @@ struct TbxStream : public AubStream {
     uint32_t getStreamMode() const override { return aub_stream::mode::tbx; };
 
     TbxSockets *socket = nullptr;
+    bool ownsSocket = true;
     friend AubTbxStream;
 
   protected:

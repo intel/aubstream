@@ -11,6 +11,7 @@ add_executable(${TARGET_NAME}
                ${SOURCES}
                ${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
                ${CMAKE_CURRENT_SOURCE_DIR}/aub_manager_tests.cpp
+               ${CMAKE_CURRENT_SOURCE_DIR}/aub_manager_tbx_connection_tests.cpp
                ${CMAKE_CURRENT_SOURCE_DIR}/aub_stream_tests.cpp
                ${CMAKE_CURRENT_SOURCE_DIR}/aub_tbx_stream_tests.cpp
                ${CMAKE_CURRENT_SOURCE_DIR}/command_stream_helper_xe_tests.cpp

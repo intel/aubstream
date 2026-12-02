@@ -36,6 +36,9 @@ struct MockTbxConnectionSocket : public MockTbxSocketsImp {
     MockTbxConnectionSocket(MockTbxConnectionSocket &&) = delete;
     MockTbxConnectionSocket &operator=(MockTbxConnectionSocket &&) = delete;
 
+    MOCK_METHOD3(init, bool(const std::string &hostNameOrIp, uint16_t port, bool frontdoor));
+    MOCK_METHOD2(writeMMIO, bool(uint32_t offset, uint32_t value));
+
     uint32_t &destructorCount;
 };
 } // namespace aub_stream

@@ -18,6 +18,7 @@
 #include "aub_mem_dump/page_table.h"
 #include "aub_mem_dump/page_table_walker.h"
 #include "aub_mem_dump/physical_address_allocator.h"
+#include "aub_mem_dump/tbx_connection_imp.h"
 #include "aub_mem_dump/tbx_shm_stream.h"
 #include "aub_mem_dump/tbx_stream.h"
 #include "aub_mem_dump/settings.h"
@@ -98,7 +99,12 @@ void AubManagerImp::initialize() {
     }
 
     if (streamMode == aub_stream::mode::aubFileAndTbx || streamMode == aub_stream::mode::tbx) {
-        streamTbx->init(stepping, *gpu);
+        if (tbxConnection) {
+            streamTbx->socket = tbxConnection->getSocket();
+            streamTbx->ownsSocket = false;
+        } else {
+            streamTbx->init(stepping, *gpu);
+        }
         gpu->initializeGlobalMMIO(*streamTbx, devicesCount, memoryBankSize, stepping);
         gpu->setMemoryBankSize(*streamTbx, devicesCount, memoryBankSize);
         gpu->setGGTTBaseAddresses(*streamTbx, devicesCount, memoryBankSize);
@@ -696,6 +702,14 @@ AubStream *AubManagerImp::getStream() const {
 }
 
 AubManager *AubManager::create(const struct AubManagerOptions &options) {
+    return create(options, nullptr);
+}
+
+AubManager *AubManager::create(const struct AubManagerOptions &options, TbxConnection *tbxConnection) {
+    if (tbxConnection && options.mode != mode::tbx && options.mode != mode::aubFileAndTbx) {
+        return nullptr;
+    }
+
     std::unique_ptr<Gpu> gpu;
     std::unique_ptr<Settings> settings;
 
@@ -712,11 +726,13 @@ AubManager *AubManager::create(const struct AubManagerOptions &options) {
     }
     if (nullptr != gpu) {
         auto aubManager = new AubManagerImp(std::move(gpu), options);
+        aubManager->setTbxConnection(std::unique_ptr<TbxConnectionImp>(static_cast<TbxConnectionImp *>(tbxConnection)));
         aubManager->initialize();
         aubManager->setSettings(std::move(settings));
         if (aubManager->isInitialized()) {
             return aubManager;
         }
+        aubManager->releaseTbxConnection();
         delete aubManager;
     }
     return nullptr;
@@ -795,6 +811,15 @@ void AubManagerImp::throwErrorIfEnabled(const std::string &str) const {
 void AubManagerImp::setSettings(std::unique_ptr<Settings> settingsIn) {
     settings = std::move(settingsIn);
 }
+
+void AubManagerImp::setTbxConnection(std::unique_ptr<TbxConnectionImp> tbxConnectionIn) {
+    tbxConnection = std::move(tbxConnectionIn);
+}
+
+TbxConnectionImp *AubManagerImp::releaseTbxConnection() {
+    return tbxConnection.release();
+}
+
 bool AubManagerImp::isInitialized() const {
     return streamMode == aub_stream::mode::null || getStream() != nullptr;
 }

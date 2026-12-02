@@ -17,7 +17,7 @@
 namespace aub_stream {
 
 TbxStream::~TbxStream() {
-    if (socket) {
+    if (socket && ownsSocket) {
         socket->close();
         delete socket;
     }

@@ -32,6 +32,7 @@ struct HardwareContextImp;
 struct GroupContextHelper;
 struct PhysicalAddressAllocator;
 class Settings;
+class TbxConnectionImp;
 
 class AubManagerImp : public AubManager {
   public:
@@ -73,6 +74,8 @@ class AubManagerImp : public AubManager {
     void *translatePhysicalAddressToSystemMemory(uint64_t physicalAddress, bool isLocalMemory) override;
     void initialize();
     void setSettings(std::unique_ptr<Settings> settingsIn);
+    void setTbxConnection(std::unique_ptr<TbxConnectionImp> tbxConnectionIn);
+    TbxConnectionImp *releaseTbxConnection();
     GroupContextHelper *getGroupContextHelper() {
         return groupContextHelper.get();
     }
@@ -101,6 +104,8 @@ class AubManagerImp : public AubManager {
     const uint32_t stepping;
     uint64_t gpuAddressSpace;
     uint32_t ccsCount{};
+
+    std::unique_ptr<TbxConnectionImp> tbxConnection;
 
     std::unique_ptr<AubFileStream> streamAub;
     std::unique_ptr<TbxStream> streamTbx;
