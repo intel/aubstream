@@ -135,6 +135,14 @@ void AubStream::cloneMemory(PageTable *ppgtt, const std::vector<PageInfo> &entri
 }
 
 void AubStream::freeMemory(PageTable *ppgtt, uint64_t gfxAddress, size_t size) {
+    removePageTableEntries(ppgtt, gfxAddress, size, true);
+}
+
+void AubStream::unmapGpuVa(PageTable *ppgtt, uint64_t gfxAddress, size_t size) {
+    removePageTableEntries(ppgtt, gfxAddress, size, false);
+}
+
+void AubStream::removePageTableEntries(PageTable *ppgtt, uint64_t gfxAddress, size_t size, bool releasePhysicalMemory) {
     assert(ppgtt->getNumLevels() > 1);
     assert(size != 0);
     constexpr size_t page64kSize = 65536u;
@@ -241,6 +249,9 @@ void AubStream::freeMemory(PageTable *ppgtt, uint64_t gfxAddress, size_t size) {
             pageWalkEntries[PageTableLevel::Pde].push_back(info);
 
             // Delete 2MB page
+            if (!releasePhysicalMemory) {
+                child->detachPhysicalMemory();
+            }
             delete child;
 
             // Clean up empty PDE
@@ -260,6 +271,9 @@ void AubStream::freeMemory(PageTable *ppgtt, uint64_t gfxAddress, size_t size) {
             assert(pageSizeThisIteration == 4096 || pageSizeThisIteration == 65536);
 
             // Delete physical page
+            if (child && !releasePhysicalMemory) {
+                child->detachPhysicalMemory();
+            }
             delete child;
 
             if (pde && pte->isEmpty()) {

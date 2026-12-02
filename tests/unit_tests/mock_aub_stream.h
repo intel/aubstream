@@ -74,6 +74,7 @@ struct MockAubFileStream : public AubFileStream {
     MOCK_METHOD4(writeDiscontiguousPages, void(const void *memory, size_t size, const std::vector<PageInfo> &writeInfoTable, int hint));
     MOCK_METHOD3(writeDiscontiguousPages, void(const std::vector<PageEntryInfo> &writeInfoTable, int addressSpace, int hint));
     MOCK_METHOD3(freeMemory, void(PageTable *ppgtt, uint64_t gfxAddress, size_t size));
+    MOCK_METHOD3(unmapGpuVa, void(PageTable *ppgtt, uint64_t gfxAddress, size_t size));
     MOCK_METHOD2(writeGttPages, void(GGTT *ggtt, const std::vector<PageEntryInfo> &writeInfoTable));
     MOCK_METHOD3(mapGpuVa, bool(PageTable *ppgtt, AllocationParams allocationParams, uint64_t physicalAddress));
     MOCK_METHOD6(readMemory, void(GGTT *ggtt, uint64_t gfxAddress, void *memory, size_t size, uint32_t memoryBanks, size_t pageSize));

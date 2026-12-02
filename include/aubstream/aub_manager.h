@@ -80,6 +80,7 @@ class AubManager {
     virtual void setCCSMode(uint32_t ccsCount) {}
     virtual void closeSocket(void) {}
     virtual HardwareContext *createHardwareContext3(const HardwareContextParamsHeader *params) { return nullptr; }
+    virtual bool unmapGpuVa(uint64_t gfxAddress, size_t size) { return false; }
 };
 
 } // namespace aub_stream

@@ -67,6 +67,7 @@ class AubManagerImp : public AubManager {
     bool reserveOnlyPhysicalSpace(AllocationParams allocationParams, PhysicalAllocationInfo &physicalAllocInfo) override;
     bool mapGpuVa(uint64_t gfxAddress, size_t size, PhysicalAllocationInfo physicalAllocInfo) override;
     bool mapGpuVa2(uint64_t physicalAddress, AllocationParams params) override;
+    bool unmapGpuVa(uint64_t gfxAddress, size_t size) override;
     bool mapSystemMemoryToPhysicalAddress(uint64_t physAddress, size_t size, size_t alignment, bool isLocalMemory, const void *p) override;
     void *translatePhysicalAddressToSystemMemory(uint64_t physicalAddress, bool isLocalMemory) override;
     void initialize();
@@ -87,6 +88,7 @@ class AubManagerImp : public AubManager {
   protected:
     virtual void createStream();
     AubStream *getStream() const;
+    void removeGpuVa(uint64_t gfxAddress, size_t size, bool releasePhysicalMemory);
     void throwErrorIfEnabled(const std::string &) const;
 
     std::unique_ptr<Gpu> gpu;

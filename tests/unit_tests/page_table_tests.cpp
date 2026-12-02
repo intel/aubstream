@@ -776,6 +776,43 @@ TEST_F(PageTableTest, GivenPPGTTWith2MBPageWhenFreeMemoryThenEmptyPDEIsAlsoRemov
     EXPECT_EQ(nullptr, pde);
 }
 
+TEST_F(PageTableTest, GivenPPGTTWith2MBPagesWhenUnmapGpuVaIsCalledThenPageIsRemovedAndPhysicalMemoryIsNotReleased) {
+    TEST_REQUIRES(localMemorySupportedInTests);
+    TEST_REQUIRES(gpu->isMemorySupported(MEMORY_BANK_0, Page2MB::pageSize2MB));
+
+    PhysicalAddressAllocatorSimple allocator;
+    PML4 ppgtt(*gpu, &allocator, MEMORY_BANK_0);
+
+    uint32_t data = 0xabcdabcd;
+    uint64_t unmappedGfxAddress = 0x200000;
+    uint64_t freedGfxAddress = 0x400000;
+
+    stream.writeMemory(&ppgtt, {unmappedGfxAddress, &data, sizeof(data), MEMORY_BANK_0, DataTypeHintValues::TraceNotype, Page2MB::pageSize2MB});
+    stream.writeMemory(&ppgtt, {freedGfxAddress, &data, sizeof(data), MEMORY_BANK_0, DataTypeHintValues::TraceNotype, Page2MB::pageSize2MB});
+
+    auto pdp = ppgtt.getChild(ppgtt.getIndex(unmappedGfxAddress));
+    ASSERT_NE(nullptr, pdp);
+    auto pde = pdp->getChild(pdp->getIndex(unmappedGfxAddress));
+    ASSERT_NE(nullptr, pde);
+    auto unmappedPage = pde->getChild(pde->getIndex(unmappedGfxAddress));
+    auto freedPage = pde->getChild(pde->getIndex(freedGfxAddress));
+    ASSERT_NE(nullptr, unmappedPage);
+    ASSERT_NE(nullptr, freedPage);
+    ASSERT_EQ(Page2MB::pageSize2MB, unmappedPage->getPageSize());
+    const uint64_t unmappedPhysicalAddress = unmappedPage->getPhysicalAddress();
+    const uint64_t freedPhysicalAddress = freedPage->getPhysicalAddress();
+
+    stream.unmapGpuVa(&ppgtt, unmappedGfxAddress, Page2MB::pageSize2MB);
+
+    EXPECT_EQ(nullptr, pde->getChild(pde->getIndex(unmappedGfxAddress)));
+    EXPECT_EQ(freedPage, pde->getChild(pde->getIndex(freedGfxAddress)));
+    EXPECT_NE(unmappedPhysicalAddress, allocator.reservePhysicalMemory(MEMORY_BANK_0, Page2MB::pageSize2MB, Page2MB::pageSize2MB));
+
+    stream.freeMemory(&ppgtt, freedGfxAddress, Page2MB::pageSize2MB);
+
+    EXPECT_EQ(freedPhysicalAddress, allocator.reservePhysicalMemory(MEMORY_BANK_0, Page2MB::pageSize2MB, Page2MB::pageSize2MB));
+}
+
 TEST_F(PageTableTest, GivenPPGTTWithMultiple2MBPagesWhenFreeOneThenOthersRemain) {
     TEST_REQUIRES(localMemorySupportedInTests);
     TEST_REQUIRES(gpu->isMemorySupported(MEMORY_BANK_0, Page2MB::pageSize2MB));

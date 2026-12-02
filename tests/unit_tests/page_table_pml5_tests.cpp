@@ -238,3 +238,86 @@ TEST_F(HardwareContextTestPML5, givenOwnedPageWhenRemappedToCallerMemoryThenOwne
     stream.freeMemory(&ppgtt, gfxAddress, pageSize);
     EXPECT_NE(callerPage, allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize));
 }
+
+TEST_F(HardwareContextTestPML5, givenOwnedPageWhenUnmapGpuVaIsCalledThenEntryIsRemovedAndPhysicalPageIsNotReleased) {
+    PhysicalAddressAllocatorSimple allocator(1, aub_stream::GB, true);
+    PML5 ppgtt(*gpu, &allocator, MEMORY_BANK_SYSTEM);
+    constexpr size_t pageSize = 4096u;
+    constexpr uint64_t gfxAddress = 0x10000;
+
+    PageTableWalker reserveWalker;
+    reserveWalker.walkMemory(&ppgtt, {gfxAddress, nullptr, 2 * pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}, PageTableWalker::WalkMode::Reserve, nullptr);
+    const uint64_t ownedPage = PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress);
+    const uint64_t remainingPage = PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + pageSize);
+
+    stream.unmapGpuVa(&ppgtt, gfxAddress, pageSize);
+
+    EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress));
+    EXPECT_EQ(remainingPage, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + pageSize));
+    EXPECT_NE(ownedPage, allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize));
+}
+
+TEST_F(HardwareContextTestPML5, givenCallerPageMappedWhenUnmapGpuVaIsCalledThenEntryIsRemovedAndCallerPageIsNotReleased) {
+    PhysicalAddressAllocatorSimple allocator(1, aub_stream::GB, true);
+    PML5 ppgtt(*gpu, &allocator, MEMORY_BANK_SYSTEM);
+    constexpr size_t pageSize = 4096u;
+    constexpr uint64_t gfxAddress = 0x10000;
+
+    const uint64_t callerPage = allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize);
+    const uint64_t remainingCallerPage = allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize);
+    PageTableWalker mapWalker;
+    mapWalker.walkMemory(&ppgtt, {gfxAddress, nullptr, pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}, PageTableWalker::WalkMode::Reserve, nullptr, callerPage);
+    PageTableWalker remainingMapWalker;
+    remainingMapWalker.walkMemory(&ppgtt, {gfxAddress + pageSize, nullptr, pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}, PageTableWalker::WalkMode::Reserve, nullptr, remainingCallerPage);
+
+    stream.unmapGpuVa(&ppgtt, gfxAddress, pageSize);
+
+    EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress));
+    EXPECT_EQ(remainingCallerPage, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + pageSize));
+    EXPECT_NE(callerPage, allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize));
+}
+
+TEST_F(HardwareContextTestPML5, givenPs64GroupWhenUnmapGpuVaIsCalledForWholeGroupThenBlockIsNotReleased) {
+    PhysicalAddressAllocatorSimple allocator(1, aub_stream::GB, true);
+    PML5 ppgtt(*gpu, &allocator, MEMORY_BANK_SYSTEM);
+
+    auto settings = std::make_unique<Settings>();
+    VariableBackup<Settings *> backup(&globalSettings);
+    globalSettings = settings.get();
+    globalSettings->EnablePs64.set(true);
+
+    PageTableWalker pageWalker;
+    pageWalker.walkMemory(&ppgtt, {0x10000, nullptr, Ps64::groupSize, MEMORY_BANK_SYSTEM, 0, Ps64::pageSize}, PageTableWalker::WalkMode::Reserve, nullptr);
+    ASSERT_EQ(1u, pageWalker.pages64KB.size());
+    const uint64_t groupBlock = pageWalker.pages64KB[0];
+
+    stream.unmapGpuVa(&ppgtt, 0x10000, 8 * Ps64::pageSize);
+    stream.unmapGpuVa(&ppgtt, 0x10000 + 8 * Ps64::pageSize, 8 * Ps64::pageSize);
+
+    EXPECT_NE(groupBlock, allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, Ps64::groupSize, Ps64::groupSize));
+}
+
+TEST_F(HardwareContextTestPML5, givenRangeWithUnmappedPageWhenUnmapGpuVaIsCalledThenMappedPagesAreRemovedAndPhysicalPagesAreNotReleased) {
+    PhysicalAddressAllocatorSimple allocator(1, aub_stream::GB, true);
+    PML5 ppgtt(*gpu, &allocator, MEMORY_BANK_SYSTEM);
+    constexpr size_t pageSize = 4096u;
+    constexpr uint64_t gfxAddress = 0x10000;
+
+    PageTableWalker firstPageWalker;
+    firstPageWalker.walkMemory(&ppgtt, {gfxAddress, nullptr, pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}, PageTableWalker::WalkMode::Reserve, nullptr);
+    PageTableWalker lastPagesWalker;
+    lastPagesWalker.walkMemory(&ppgtt, {gfxAddress + 2 * pageSize, nullptr, 2 * pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}, PageTableWalker::WalkMode::Reserve, nullptr);
+    const uint64_t firstPage = PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress);
+    const uint64_t unmappedLastPage = PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + 2 * pageSize);
+    const uint64_t remainingPage = PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + 3 * pageSize);
+    ASSERT_EQ(0u, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + pageSize));
+
+    stream.unmapGpuVa(&ppgtt, gfxAddress, 3 * pageSize);
+
+    EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress));
+    EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + 2 * pageSize));
+    EXPECT_EQ(remainingPage, PageTableHelper::getPhysicalAddress(&ppgtt, gfxAddress + 3 * pageSize));
+    const uint64_t newPage = allocator.reservePhysicalMemory(MEMORY_BANK_SYSTEM, pageSize, pageSize);
+    EXPECT_NE(firstPage, newPage);
+    EXPECT_NE(unmappedLastPage, newPage);
+}

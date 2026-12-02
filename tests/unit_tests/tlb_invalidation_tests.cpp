@@ -121,6 +121,31 @@ TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorSupportedWhenFreei
     }
 }
 
+TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorSupportedAndSubmittedContextWhenUnmappingGpuVaThenAllTlbsAreInvalidated) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+
+    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
+    aubManager.createMockAubFileStream = true;
+    aubManager.initialize();
+    auto stream = aubManager.getMockAubFileStream();
+    ASSERT_NE(nullptr, stream);
+
+    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(*stream, unmapGpuVa(_, _, _)).Times(::testing::AnyNumber());
+
+    CreateHardwareContext2Params params = {3u, hardwareContextId::invalidContextId};
+    auto context = aubManager.createHardwareContext2(params, defaultDevice, defaultEngine, 0);
+    context->initialize();
+    context->submitBatchBuffer(0x100, false);
+
+    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
+    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
+    EXPECT_TRUE(aubManager.unmapGpuVa(0x1000000, 0x10000));
+    ::testing::Mock::VerifyAndClearExpectations(stream);
+
+    EXPECT_TRUE(aubManager.releaseHardwareContext(context));
+}
+
 TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorNotSupportedAndSubmittedContextWhenFreeingMemoryThenInvalidateAllDescriptorIsNotWritten) {
     TEST_REQUIRES(HwMatcher::tlbInvalidationDescriptorNotSupported(gpu.get()));
 

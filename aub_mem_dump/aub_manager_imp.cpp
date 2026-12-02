@@ -474,6 +474,10 @@ void AubManagerImp::writePhysicalMemoryPages(const void *memory, std::vector<Pag
 }
 
 void AubManagerImp::freeMemory(uint64_t gfxAddress, size_t size) {
+    removeGpuVa(gfxAddress, size, true);
+}
+
+void AubManagerImp::removeGpuVa(uint64_t gfxAddress, size_t size, bool releasePhysicalMemory) {
     if (streamMode == aub_stream::mode::null) {
         return;
     }
@@ -488,7 +492,11 @@ void AubManagerImp::freeMemory(uint64_t gfxAddress, size_t size) {
     }
 
     for (auto &ppgtt : ppgtts) {
-        stream->freeMemory(ppgtt.get(), gfxAddress, size);
+        if (releasePhysicalMemory) {
+            stream->freeMemory(ppgtt.get(), gfxAddress, size);
+        } else {
+            stream->unmapGpuVa(ppgtt.get(), gfxAddress, size);
+        }
     }
 
     std::lock_guard<std::mutex> hwContextsLock(hwContextsMutex);
@@ -635,6 +643,11 @@ bool AubManagerImp::mapGpuVa2(uint64_t physicalAddress, AllocationParams params)
         stream->mapGpuVa(ppgtt.get(), params, physicalAddress);
     }
 
+    return true;
+}
+
+bool AubManagerImp::unmapGpuVa(uint64_t gfxAddress, size_t size) {
+    removeGpuVa(gfxAddress, size, false);
     return true;
 }
 

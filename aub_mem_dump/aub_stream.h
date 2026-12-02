@@ -49,6 +49,7 @@ struct AubStream {
     virtual bool mapGpuVa(PageTable *ppgtt, AllocationParams allocationParams, uint64_t physicalAddress);
 
     virtual void freeMemory(PageTable *ppgtt, uint64_t gfxAddress, size_t size);
+    virtual void unmapGpuVa(PageTable *ppgtt, uint64_t gfxAddress, size_t size);
 
     void cloneMemory(PageTable *ppgtt, const std::vector<PageInfo> &entries, const AllocationParams &allocationParams);
 
@@ -81,6 +82,7 @@ struct AubStream {
     AubStream &operator=(const AubStream &) = delete;
 
   protected:
+    void removePageTableEntries(PageTable *ppgtt, uint64_t gfxAddress, size_t size, bool releasePhysicalMemory);
     void writePages(const PageTableWalker &pageWalker, const void *memory, size_t size, int hint, bool pageTablesInLocalMemory,
                     uint32_t numAddressBits);
     void writePageWalkEntries(const PageTableWalker &pageWalker, bool pageTablesInLocalMemory, uint32_t numAddressBits);

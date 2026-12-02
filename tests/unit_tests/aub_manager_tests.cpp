@@ -110,6 +110,7 @@ TEST(AubManagerImp, givenNullStreamModeWhenAubManagerIsCreatedThenAllMethodsThat
     EXPECT_NO_THROW(aubManager.reserveOnlyPhysicalSpace({gfxAddress, bytes, sizeof(bytes), MEMORY_BANK_0, 0, defaultPageSize}, physicalParams));
     EXPECT_TRUE(aubManager.mapGpuVa(gfxAddress, sizeof(bytes), physicalParams));
     EXPECT_TRUE(aubManager.mapGpuVa2(physicalParams.physicalAddress, {gfxAddress, bytes, sizeof(bytes), MEMORY_BANK_0, 0, defaultPageSize}));
+    EXPECT_TRUE(aubManager.unmapGpuVa(gfxAddress, sizeof(bytes)));
 
     EXPECT_NO_THROW(aubManager.writeMMIO(0x1234, 0x5678));
     EXPECT_NO_THROW(aubManager.writePCICFG(0x1234, 0x5678));
@@ -959,6 +960,55 @@ TEST(AubManager, givenExisting64KBPagesWhenMapGpuVa2WithCongruentPhysicalAddress
     }
 
     EXPECT_TRUE(aubManager.mapGpuVa2(0x25a000, {0x21a000, nullptr, 4096, MEMORY_BANK_SYSTEM, 0, 4096}));
+}
+
+TEST(AubManager, givenGpuVaWhenUnmapGpuVaIsCalledThenEachPpgttIsUnmappedWithoutFreeingMemoryAndTrueIsReturned) {
+    MockAubManager aubManager(createGpuFunc(), 4, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
+    aubManager.initialize();
+    MockAubFileStream *stream = new MockAubFileStream;
+    aubManager.streamAub.reset(stream);
+
+    uint64_t gfxAddr = 0x1000000;
+    uint64_t size = 0x10000;
+
+    EXPECT_EQ(4u, aubManager.ppgtts.size());
+    EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(0);
+    for (auto &ppgtt : aubManager.ppgtts) {
+        EXPECT_CALL(*stream, unmapGpuVa(ppgtt.get(), gfxAddr, size)).Times(1);
+    }
+
+    EXPECT_TRUE(aubManager.unmapGpuVa(gfxAddr, size));
+}
+
+TEST(AubManager, givenGpuVasMappedWithMapGpuVaAndMapGpuVa2WhenUnmapGpuVaIsCalledThenOnlyUnmappedRangeIsRemovedFromEachPpgtt) {
+    MockAubManager aubManager(createGpuFunc(), 2, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
+    aubManager.initialize();
+    ASSERT_EQ(2u, aubManager.ppgtts.size());
+
+    const size_t pageSize = 4096;
+    const uint64_t gfxAddressMappedWithMapGpuVa = 0x1000;
+    const uint64_t gfxAddressMappedWithMapGpuVa2 = 0x2000;
+    const uint64_t gfxAddressRemainingMapped = 0x3000;
+    const uint64_t physicalAddressMappedWithMapGpuVa = 0x40000;
+    const uint64_t physicalAddressMappedWithMapGpuVa2 = 0x41000;
+    const uint64_t physicalAddressRemainingMapped = 0x42000;
+
+    EXPECT_TRUE(aubManager.mapGpuVa(gfxAddressMappedWithMapGpuVa, pageSize, {physicalAddressMappedWithMapGpuVa, pageSize, MEMORY_BANK_SYSTEM, pageSize}));
+    EXPECT_TRUE(aubManager.mapGpuVa2(physicalAddressMappedWithMapGpuVa2, {gfxAddressMappedWithMapGpuVa2, nullptr, pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}));
+    EXPECT_TRUE(aubManager.mapGpuVa2(physicalAddressRemainingMapped, {gfxAddressRemainingMapped, nullptr, pageSize, MEMORY_BANK_SYSTEM, 0, pageSize}));
+
+    for (auto &ppgtt : aubManager.ppgtts) {
+        EXPECT_EQ(physicalAddressMappedWithMapGpuVa, PageTableHelper::getPhysicalAddress(ppgtt.get(), gfxAddressMappedWithMapGpuVa));
+        EXPECT_EQ(physicalAddressMappedWithMapGpuVa2, PageTableHelper::getPhysicalAddress(ppgtt.get(), gfxAddressMappedWithMapGpuVa2));
+    }
+
+    EXPECT_TRUE(aubManager.unmapGpuVa(gfxAddressMappedWithMapGpuVa, 2 * pageSize));
+
+    for (auto &ppgtt : aubManager.ppgtts) {
+        EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(ppgtt.get(), gfxAddressMappedWithMapGpuVa));
+        EXPECT_EQ(0u, PageTableHelper::getPhysicalAddress(ppgtt.get(), gfxAddressMappedWithMapGpuVa2));
+        EXPECT_EQ(physicalAddressRemainingMapped, PageTableHelper::getPhysicalAddress(ppgtt.get(), gfxAddressRemainingMapped));
+    }
 }
 
 TEST(AubManager, givenAubManagerDoMMIOAndPCICFGOperations) {

@@ -29,7 +29,7 @@ struct SharedPhysicalBlock {
     SharedPhysicalBlock(const SharedPhysicalBlock &) = delete;
     SharedPhysicalBlock &operator=(const SharedPhysicalBlock &) = delete;
 
-    PhysicalAddressAllocator *const allocator;
+    PhysicalAddressAllocator *allocator;
     const uint32_t memoryBank;
     const uint64_t physicalAddress;
     bool reservationPending = true;
@@ -170,6 +170,14 @@ struct PageTable {
         if (allocator) {
             allocator->freePhysicalMemory(memoryBank, physicalAddress);
             allocator = nullptr;
+        }
+    }
+
+    void detachPhysicalMemory() {
+        assert(table.empty() && "only leaf entries own physical memory");
+        allocator = nullptr;
+        if (sharedPhysicalBlock) {
+            sharedPhysicalBlock->allocator = nullptr;
         }
     }
 
