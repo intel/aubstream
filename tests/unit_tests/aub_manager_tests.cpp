@@ -107,6 +107,7 @@ TEST(AubManagerImp, givenNullStreamModeWhenAubManagerIsCreatedThenAllMethodsThat
     EXPECT_NO_THROW(aubManager.freeMemory(gfxAddress, sizeof(bytes)));
     PhysicalAllocationInfo physicalParams = {gfxAddress, sizeof(bytes), MEMORY_BANK_0, defaultPageSize};
     EXPECT_NO_THROW(aubManager.reservePhysicalMemory({gfxAddress, bytes, sizeof(bytes), MEMORY_BANK_0, 0, defaultPageSize}, physicalParams));
+    EXPECT_TRUE(aubManager.freePhysicalMemory(physicalParams));
     EXPECT_NO_THROW(aubManager.reserveOnlyPhysicalSpace({gfxAddress, bytes, sizeof(bytes), MEMORY_BANK_0, 0, defaultPageSize}, physicalParams));
     EXPECT_TRUE(aubManager.mapGpuVa(gfxAddress, sizeof(bytes), physicalParams));
     EXPECT_TRUE(aubManager.mapGpuVa2(physicalParams.physicalAddress, {gfxAddress, bytes, sizeof(bytes), MEMORY_BANK_0, 0, defaultPageSize}));
@@ -1037,6 +1038,42 @@ TEST(AubManager, givenAubManagerSHM4WhenCallingReservePhysicalMemoryRedirectsToP
     PhysicalAllocationInfo physicalAllocInfo;
     EXPECT_CALL(*mockPhysicalAddressAllocatorSimpleAndSHM4Mapper, reservePhysicalMemory(MEMORY_BANK_SYSTEM, 0x2000, 0x1000)).Times(1);
     aubManager.reservePhysicalMemory(allocationParams, physicalAllocInfo);
+}
+
+TEST(AubManager, givenReservedPhysicalMemoryWhenFreePhysicalMemoryIsCalledThenMemoryIsReleasedInAllocatorAndReusedByNextReservation) {
+    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
+    aubManager.initialize();
+
+    AllocationParams allocationParams(0, nullptr, 0x2000, MEMORY_BANK_SYSTEM, 0, 0x1000);
+    PhysicalAllocationInfo freedAllocInfo = {};
+    PhysicalAllocationInfo keptAllocInfo = {};
+    PhysicalAllocationInfo reusedAllocInfo = {};
+    PhysicalAllocationInfo newAllocInfo = {};
+
+    EXPECT_TRUE(aubManager.reservePhysicalMemory(allocationParams, freedAllocInfo));
+    EXPECT_TRUE(aubManager.reservePhysicalMemory(allocationParams, keptAllocInfo));
+    EXPECT_NE(freedAllocInfo.physicalAddress, keptAllocInfo.physicalAddress);
+
+    EXPECT_TRUE(aubManager.freePhysicalMemory(freedAllocInfo));
+
+    EXPECT_TRUE(aubManager.reservePhysicalMemory(allocationParams, reusedAllocInfo));
+    EXPECT_EQ(freedAllocInfo.physicalAddress, reusedAllocInfo.physicalAddress);
+
+    EXPECT_TRUE(aubManager.reservePhysicalMemory(allocationParams, newAllocInfo));
+    EXPECT_NE(freedAllocInfo.physicalAddress, newAllocInfo.physicalAddress);
+    EXPECT_NE(keptAllocInfo.physicalAddress, newAllocInfo.physicalAddress);
+}
+
+TEST(AubManager, givenAllocatorNotSupportingPhysicalMemoryReleaseWhenFreePhysicalMemoryIsCalledThenFalseIsReturned) {
+    PhysicalAllocationInfo physicalAllocInfo = {0x10000, 0x2000, MEMORY_BANK_SYSTEM, 0x1000};
+
+    MockAubManager aubManagerShm3(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::tbxShm3);
+    aubManagerShm3.physicalAddressAllocator.reset(new PhysicalAddressAllocatorHeap());
+    EXPECT_FALSE(aubManagerShm3.freePhysicalMemory(physicalAllocInfo));
+
+    MockAubManager aubManagerShm4(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::tbxShm4);
+    aubManagerShm4.physicalAddressAllocator.reset(new PhysicalAddressAllocatorSimpleAndSHM4Mapper(1, defaultHBMSizePerDevice, true, nullptr));
+    EXPECT_FALSE(aubManagerShm4.freePhysicalMemory(physicalAllocInfo));
 }
 
 TEST(AubManager, givenAubManagerSHM4WhenCallingReservePhysicalMemoryRedirectsToPhysicalAllocatorAndNotAllocateMemoryOnHeap) {

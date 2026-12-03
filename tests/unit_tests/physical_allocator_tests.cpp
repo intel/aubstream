@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2024 Intel Corporation
+ * Copyright (C) 2022-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -278,6 +278,36 @@ TEST(PhysicalAddressAllocator, givenSimpleAllocatorWhenMemoryIsFreedThenReuseMem
     EXPECT_EQ(pointer2, pointer4);
     EXPECT_EQ(allocator.usedAllocationsMap.size(), 2);
     EXPECT_EQ(allocator.freeAllocationsMap.size(), 0);
+}
+
+TEST(PhysicalAddressAllocator, givenFreedMemoryNotAlignedToRequestedAlignmentWhenAllocatingSameSizeThenFreedMemoryIsReusedOnlyForMatchingAlignment) {
+    MockSimpleAllocator<uint64_t> allocator{0x1000};
+    size_t sizeToAllocate = 0x10000;
+    size_t smallAlignment = 0x1000;
+    size_t largeAlignment = 0x10000;
+
+    auto pointer1 = allocator.alignedAlloc(sizeToAllocate, smallAlignment);
+    ASSERT_NE(0u, pointer1 & (largeAlignment - 1));
+    allocator.alignedFree(pointer1);
+
+    auto pointer2 = allocator.alignedAlloc(sizeToAllocate, largeAlignment);
+    EXPECT_NE(pointer1, pointer2);
+    EXPECT_EQ(0u, pointer2 & (largeAlignment - 1));
+    EXPECT_EQ(allocator.freeAllocationsMap.size(), 1);
+
+    auto pointer3 = allocator.alignedAlloc(sizeToAllocate, smallAlignment);
+    EXPECT_EQ(pointer1, pointer3);
+    EXPECT_EQ(allocator.freeAllocationsMap.size(), 0);
+}
+
+TEST(PhysicalAddressAllocator, givenPhysicalAddressAllocatorsWhenCheckingPhysicalMemoryReleaseSupportThenOnlySimpleAllocatorSupportsIt) {
+    PhysicalAddressAllocatorSimple simpleAllocator;
+    PhysicalAddressAllocatorHeap heapAllocator;
+    PhysicalAddressAllocatorSimpleAndSHM4Mapper shm4Allocator(1, 0x10000000, true, nullptr);
+
+    EXPECT_TRUE(simpleAllocator.isPhysicalMemoryReleaseSupported());
+    EXPECT_FALSE(heapAllocator.isPhysicalMemoryReleaseSupported());
+    EXPECT_FALSE(shm4Allocator.isPhysicalMemoryReleaseSupported());
 }
 
 TEST(PhysicalAddressAllocator, givenSimpleAllocatorWhenDifferentSizeMemoryIsFreedThenCorrectlyReuseMemory) {

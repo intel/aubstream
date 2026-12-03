@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2024 Intel Corporation
+ * Copyright (C) 2022-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -28,8 +28,9 @@ struct SimpleAllocator {
     virtual AddressType alignedAlloc(size_t size, AddressType alignment) {
         std::lock_guard<std::mutex> guard(mutex);
 
-        auto freeAllocationIt = std::find_if(freeAllocationsMap.begin(), freeAllocationsMap.end(), [size](const std::pair<AddressType, size_t> &usedAllocation) {
-            return usedAllocation.second == size;
+        alignment = std::max(alignment, AddressType(4096u));
+        auto freeAllocationIt = std::find_if(freeAllocationsMap.begin(), freeAllocationsMap.end(), [size, alignment](const std::pair<AddressType, size_t> &usedAllocation) {
+            return usedAllocation.second == size && (usedAllocation.first & (alignment - 1)) == 0;
         });
 
         if (freeAllocationIt != freeAllocationsMap.end()) {
@@ -39,7 +40,6 @@ struct SimpleAllocator {
             return physicalAddress;
         }
 
-        alignment = std::max(alignment, AddressType(4096u));
         nextAddress += alignment - 1;
         nextAddress &= ~(alignment - 1);
         auto physicalAddress = nextAddress;
@@ -71,6 +71,7 @@ struct PhysicalAddressAllocator {
     virtual ~PhysicalAddressAllocator() = default;
     virtual uint64_t reservePhysicalMemory(uint32_t memoryBank, size_t size, size_t alignment) = 0;
     virtual void freePhysicalMemory(uint32_t memoryBank, uint64_t address) = 0;
+    virtual bool isPhysicalMemoryReleaseSupported() const { return true; }
 
     static constexpr uint32_t mainBank = 0;
 };
@@ -95,6 +96,7 @@ struct PhysicalAddressAllocatorHeap : public PhysicalAddressAllocator {
     }
     uint64_t reservePhysicalMemory(uint32_t memoryBank, size_t size, size_t alignment) override;
     void freePhysicalMemory(uint32_t memoryBank, uint64_t address) override;
+    bool isPhysicalMemoryReleaseSupported() const override { return false; }
 
   protected:
     std::list<std::unique_ptr<uint8_t, decltype(&aligned_free)>> storage;
@@ -108,6 +110,7 @@ struct PhysicalAddressAllocatorSimpleAndSHM4Mapper : public PhysicalAddressAlloc
     virtual void mapSystemMemoryToPhysicalAddress(uint64_t physAddress, size_t size, size_t alignment, bool isLocalMemory, const void *p);
     virtual void translatePhysicalAddressToSystemMemory(uint64_t physAddress, size_t size, bool isLocalMemory, void *&p, size_t &availableSize);
     void freePhysicalMemory(uint32_t memoryBank, uint64_t address) override;
+    bool isPhysicalMemoryReleaseSupported() const override { return false; }
 
   protected:
     typedef uint8_t *TranslationTableElement;

@@ -81,6 +81,7 @@ class AubManager {
     virtual void closeSocket(void) {}
     virtual HardwareContext *createHardwareContext3(const HardwareContextParamsHeader *params) { return nullptr; }
     virtual bool unmapGpuVa(uint64_t gfxAddress, size_t size) { return false; }
+    virtual bool freePhysicalMemory(const PhysicalAllocationInfo &physicalAllocInfo) { return false; }
 };
 
 } // namespace aub_stream

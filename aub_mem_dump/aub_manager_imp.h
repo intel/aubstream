@@ -64,6 +64,7 @@ class AubManagerImp : public AubManager {
     void freeMemory(uint64_t gfxAddress, size_t size) override;
 
     bool reservePhysicalMemory(AllocationParams allocationParams, PhysicalAllocationInfo &physicalAllocInfo) override;
+    bool freePhysicalMemory(const PhysicalAllocationInfo &physicalAllocInfo) override;
     bool reserveOnlyPhysicalSpace(AllocationParams allocationParams, PhysicalAllocationInfo &physicalAllocInfo) override;
     bool mapGpuVa(uint64_t gfxAddress, size_t size, PhysicalAllocationInfo physicalAllocInfo) override;
     bool mapGpuVa2(uint64_t physicalAddress, AllocationParams params) override;

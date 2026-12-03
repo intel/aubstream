@@ -544,6 +544,18 @@ bool AubManagerImp::reservePhysicalMemory(AllocationParams allocationParams, Phy
     return true;
 }
 
+bool AubManagerImp::freePhysicalMemory(const PhysicalAllocationInfo &physicalAllocInfo) {
+    if (streamMode == aub_stream::mode::null) {
+        return true;
+    }
+    if (!physicalAddressAllocator->isPhysicalMemoryReleaseSupported()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> physicalMemoryReuseLock(physicalMemoryReuseMutex);
+    physicalAddressAllocator->freePhysicalMemory(physicalAllocInfo.memoryBank, physicalAllocInfo.physicalAddress);
+    return true;
+}
+
 bool AubManagerImp::reserveOnlyPhysicalSpace(AllocationParams allocationParams, PhysicalAllocationInfo &physicalAllocInfo) {
     if (streamMode == aub_stream::mode::null) {
         return true;
