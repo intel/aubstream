@@ -436,6 +436,7 @@ void AubManagerImp::writeMemory2(AllocationParams allocationParams) {
     AubStream *stream = getStream();
 
     auto lock = stream->obtainPpgttLock();
+    gpu->invalidateRequestedTlbs(*stream);
     auto pageTableEntries = stream->writeMemory(ppgtts[0].get(), allocationParams);
 
     for (uint32_t i = 1; i < ppgtts.size(); i++) {
@@ -454,6 +455,7 @@ void AubManagerImp::writePageTableEntries(uint64_t gfxAddress, size_t size, uint
     AubStream *stream = getStream();
 
     auto lock = stream->obtainPpgttLock();
+    gpu->invalidateRequestedTlbs(*stream);
     auto pageTableEntries = stream->writeMemory(ppgtts[0].get(), AllocationParams(gfxAddress, nullptr, size, memoryBanks, hint, pageSize));
 
     for (uint32_t i = 1; i < ppgtts.size(); i++) {
@@ -504,8 +506,15 @@ void AubManagerImp::removeGpuVa(uint64_t gfxAddress, size_t size, bool releasePh
         return static_cast<HardwareContextImp *>(hwContext)->submitted.load();
     });
 
-    if (anyContextSubmitted && !gpu->invalidateAllTLBs(*stream, devicesCount)) {
-        throwErrorIfEnabled("TLB invalidation acknowledgement not received after freeing memory.");
+    if (anyContextSubmitted) {
+        gpu->requestTlbInvalidation(devicesCount);
+    }
+}
+
+void AubManagerImp::invalidateRequestedTlbs() {
+    auto stream = getStream();
+    if (stream) {
+        gpu->invalidateRequestedTlbs(*stream);
     }
 }
 
@@ -540,6 +549,7 @@ bool AubManagerImp::reservePhysicalMemory(AllocationParams allocationParams, Phy
     physicalAllocInfo.pageSize = pageSize;
     physicalAllocInfo.size = size;
     std::lock_guard<std::mutex> physicalMemoryReuseLock(physicalMemoryReuseMutex);
+    invalidateRequestedTlbs();
     physicalAllocInfo.physicalAddress = physicalAddressAllocator->reservePhysicalMemory(allocationParams.memoryBanks, sizePageAligned, pageSize);
     return true;
 }
@@ -591,6 +601,7 @@ bool AubManagerImp::reserveOnlyPhysicalSpace(AllocationParams allocationParams, 
     physicalAllocInfo.pageSize = pageSize;
     physicalAllocInfo.size = size;
     std::lock_guard<std::mutex> physicalMemoryReuseLock(physicalMemoryReuseMutex);
+    invalidateRequestedTlbs();
     physicalAllocInfo.physicalAddress = static_cast<PhysicalAddressAllocatorSimpleAndSHM4Mapper *>(physicalAddressAllocator.get())->reserveOnlyPhysicalSpace(allocationParams.memoryBanks, sizePageAligned, pageSize);
     return true;
 }
@@ -639,6 +650,7 @@ bool AubManagerImp::mapGpuVa2(uint64_t physicalAddress, AllocationParams params)
     AubStream *stream = getStream();
 
     auto lock = stream->obtainPpgttLock();
+    gpu->invalidateRequestedTlbs(*stream);
     for (auto &ppgtt : ppgtts) {
         const auto conflict = PageTableWalker::findExplicitMappingConflict(ppgtt.get(), params, physicalAddress);
         if (conflict) {

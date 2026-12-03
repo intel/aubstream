@@ -22,6 +22,7 @@ class MockAubManager : public AubManagerImp {
     using AubManagerImp::AubManagerImp;
     using AubManagerImp::getStream;
     using AubManagerImp::ggtts;
+    using AubManagerImp::gpu;
     using AubManagerImp::hwContexts;
     using AubManagerImp::physicalAddressAllocator;
     using AubManagerImp::ppgtts;

@@ -81,116 +81,288 @@ HWTEST_F(TlbInvalidationTest, givenTlbInvalidationDescriptorNotSupportedWhenInva
     EXPECT_TRUE(gpu->invalidateAllTLBs(stream, 1));
 }
 
-TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorSupportedWhenFreeingMemoryThenAllTlbsAreInvalidatedOnceOnEachFreeOnlyAfterAnyContextWasSubmitted) {
-    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+HWTEST_F(TlbInvalidationTest, givenTlbInvalidationDescriptorSupportedAndNoRequestedTlbInvalidationWhenInvalidatingRequestedTlbsThenNoMmioIsAccessed, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(0);
+    EXPECT_CALL(stream, readMMIO(_)).Times(0);
 
-    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
-    aubManager.createMockAubFileStream = true;
-    aubManager.initialize();
-    auto stream = aubManager.getMockAubFileStream();
-    ASSERT_NE(nullptr, stream);
+    gpu->invalidateRequestedTlbs(stream);
+}
 
-    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(::testing::AnyNumber());
+HWTEST_F(TlbInvalidationTest, givenRequestedTlbInvalidationWhenInvalidatingRequestedTlbsTwiceThenAllTlbsAreInvalidatedOnceOnEveryRequestedDevice, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
+    constexpr uint32_t devicesCount = 2;
+    EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(mode::tbx));
+    for (uint32_t device = 0; device < devicesCount; device++) {
+        const uint32_t mmioDevice = device * mmioDeviceOffset;
+        EXPECT_CALL(stream, writeMMIO(mmioDevice + tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
+        EXPECT_CALL(stream, writeMMIO(mmioDevice + tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
+        EXPECT_CALL(stream, readMMIO(mmioDevice + tlbInvalidationDescriptorDword0)).WillOnce(Return(0u));
+    }
 
-    std::vector<HardwareContext *> contexts;
-    for (uint32_t contextId : {3u, 5u}) {
-        CreateHardwareContext2Params params = {contextId, hardwareContextId::invalidContextId};
-        auto context = aubManager.createHardwareContext2(params, defaultDevice, defaultEngine, 0);
+    gpu->requestTlbInvalidation(devicesCount);
+    gpu->requestTlbInvalidation(devicesCount);
+    gpu->invalidateRequestedTlbs(stream);
+    gpu->invalidateRequestedTlbs(stream);
+}
+
+HWTEST_F(TlbInvalidationTest, givenRequestedTlbInvalidationAndAckNeverReceivedWhenInvalidatingRequestedTlbsThenRequestIsConsumed, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(mode::tbx));
+    EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxAckStatusReads).WillRepeatedly(Return(1u));
+
+    gpu->requestTlbInvalidation(1);
+    gpu->invalidateRequestedTlbs(stream);
+    gpu->invalidateRequestedTlbs(stream);
+}
+
+HWTEST_F(TlbInvalidationTest, givenTlbInvalidationDescriptorNotSupportedAndRequestedTlbInvalidationWhenInvalidatingRequestedTlbsThenNoMmioIsAccessed, HwMatcher::tlbInvalidationDescriptorNotSupported) {
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(0);
+    EXPECT_CALL(stream, readMMIO(_)).Times(0);
+
+    gpu->requestTlbInvalidation(1);
+    gpu->invalidateRequestedTlbs(stream);
+}
+
+namespace {
+struct AubManagerTlbInvalidationFixture {
+    void setUp(bool enableThrow) {
+        aubManager = std::make_unique<MockAubManager>(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile, SharedMemoryInfo{}, enableThrow);
+        aubManager->createMockAubFileStream = true;
+        aubManager->initialize();
+        stream = aubManager->getMockAubFileStream();
+        allowAnyStreamAccess();
+    }
+
+    void allowAnyStreamAccess() {
+        EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+        EXPECT_CALL(*stream, readMMIO(_)).WillRepeatedly(Return(0u));
+        EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(::testing::AnyNumber());
+        EXPECT_CALL(*stream, unmapGpuVa(_, _, _)).Times(::testing::AnyNumber());
+        EXPECT_CALL(*stream, mapGpuVa(_, _, _)).Times(::testing::AnyNumber());
+        EXPECT_CALL(*stream, registerPoll(_, _, _, _, _)).Times(::testing::AnyNumber());
+    }
+
+    HardwareContext *createSubmittedContext() {
+        CreateHardwareContext2Params params = {3u, hardwareContextId::invalidContextId};
+        auto context = aubManager->createHardwareContext2(params, defaultDevice, defaultEngine, 0);
         context->initialize();
-        contexts.push_back(context);
+        context->submitBatchBuffer(0x100, false);
+        return context;
     }
 
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, _, _)).Times(0);
-    aubManager.freeMemory(0x1000000, 0x10000);
-    ::testing::Mock::VerifyAndClearExpectations(stream);
-
-    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(::testing::AnyNumber());
-    contexts[0]->submitBatchBuffer(0x100, false);
-    contexts[1]->submitBatchBuffer(0x100, false);
-
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(2);
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(2);
-    aubManager.freeMemory(0x1000000, 0x10000);
-    aubManager.freeMemory(0x1010000, 0x10000);
-    ::testing::Mock::VerifyAndClearExpectations(stream);
-
-    for (auto context : contexts) {
-        EXPECT_TRUE(aubManager.releaseHardwareContext(context));
+    void expectAllTlbsInvalidated(uint32_t times) {
+        EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(times);
+        EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(times);
     }
-}
 
-TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorSupportedAndSubmittedContextWhenUnmappingGpuVaThenAllTlbsAreInvalidated) {
+    void verifyAndAllowAnyStreamAccess() {
+        ::testing::Mock::VerifyAndClearExpectations(stream);
+        allowAnyStreamAccess();
+    }
+
+    std::unique_ptr<MockAubManager> aubManager;
+    MockAubFileStream *stream = nullptr;
+    uint8_t bytes[0x1000] = {};
+};
+} // namespace
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextWhenFreeingMemoryThenNoTlbInvalidationIsWrittenUntilMemoryIsWrittenAndThenAllTlbsAreInvalidatedOnce) {
     TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
 
-    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
-    aubManager.createMockAubFileStream = true;
-    aubManager.initialize();
-    auto stream = aubManager.getMockAubFileStream();
-    ASSERT_NE(nullptr, stream);
+    fixture.expectAllTlbsInvalidated(0);
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.aubManager->freeMemory(0x1010000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
 
-    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, unmapGpuVa(_, _, _)).Times(::testing::AnyNumber());
+    fixture.expectAllTlbsInvalidated(1);
+    fixture.aubManager->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    fixture.aubManager->writeMemory2({0x1010000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    fixture.verifyAndAllowAnyStreamAccess();
 
-    CreateHardwareContext2Params params = {3u, hardwareContextId::invalidContextId};
-    auto context = aubManager.createHardwareContext2(params, defaultDevice, defaultEngine, 0);
-    context->initialize();
-    context->submitBatchBuffer(0x100, false);
-
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
-    EXPECT_TRUE(aubManager.unmapGpuVa(0x1000000, 0x10000));
-    ::testing::Mock::VerifyAndClearExpectations(stream);
-
-    EXPECT_TRUE(aubManager.releaseHardwareContext(context));
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
 }
 
-TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorNotSupportedAndSubmittedContextWhenFreeingMemoryThenInvalidateAllDescriptorIsNotWritten) {
+TEST(AubManagerTlbInvalidation, givenNoSubmittedContextWhenFreeingMemoryAndWritingMemoryThenTlbIsNotInvalidated) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+
+    fixture.expectAllTlbsInvalidated(0);
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.aubManager->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    fixture.verifyAndAllowAnyStreamAccess();
+}
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextAndUnmappedGpuVaWhenMappingGpuVaThenAllTlbsAreInvalidatedBeforeMapping) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
+
+    fixture.expectAllTlbsInvalidated(0);
+    EXPECT_TRUE(fixture.aubManager->unmapGpuVa(0x1000000, 0x10000));
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    {
+        ::testing::InSequence sequence;
+        EXPECT_CALL(*fixture.stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
+        EXPECT_CALL(*fixture.stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
+        EXPECT_CALL(*fixture.stream, mapGpuVa(_, _, 0x2000000)).Times(1);
+    }
+    EXPECT_TRUE(fixture.aubManager->mapGpuVa2(0x2000000, {0x1000000, nullptr, 0x10000, MEMORY_BANK_SYSTEM, 0, 0x1000}));
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextAndFreedMemoryWhenWritingPageTableEntriesThenAllTlbsAreInvalidatedOnce) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    fixture.expectAllTlbsInvalidated(1);
+    std::vector<PageInfo> lastLevelPages;
+    fixture.aubManager->writePageTableEntries(0x1000000, 0x1000, MEMORY_BANK_SYSTEM, 0, lastLevelPages, 0x1000);
+    fixture.aubManager->writePageTableEntries(0x1001000, 0x1000, MEMORY_BANK_SYSTEM, 0, lastLevelPages, 0x1000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextAndFreedMemoryWhenReservingPhysicalMemoryThenAllTlbsAreInvalidatedOnce) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    fixture.expectAllTlbsInvalidated(1);
+    PhysicalAllocationInfo physicalAllocInfo{};
+    EXPECT_TRUE(fixture.aubManager->reservePhysicalMemory({0x1000000, nullptr, 0x1000, MEMORY_BANK_SYSTEM, 0, 0x1000}, physicalAllocInfo));
+    EXPECT_TRUE(fixture.aubManager->reservePhysicalMemory({0x1001000, nullptr, 0x1000, MEMORY_BANK_SYSTEM, 0, 0x1000}, physicalAllocInfo));
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextAndFreedMemoryWhenWritingMemoryThroughHardwareContextThenAllTlbsAreInvalidatedOnce) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    fixture.expectAllTlbsInvalidated(1);
+    context->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    context->writeMemory2({0x1010000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenSubmittedContextAndFreedMemoryWhenInitializingNewHardwareContextThenAllTlbsAreInvalidatedOnce) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    CreateHardwareContext2Params params = {5u, hardwareContextId::invalidContextId};
+    auto newContext = fixture.aubManager->createHardwareContext2(params, defaultDevice, defaultEngine, 0);
+    fixture.expectAllTlbsInvalidated(1);
+    newContext->initialize();
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(newContext));
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenTlbInvalidationDescriptorNotSupportedAndSubmittedContextWhenFreeingAndWritingMemoryThenInvalidateAllDescriptorIsNotWritten) {
     TEST_REQUIRES(HwMatcher::tlbInvalidationDescriptorNotSupported(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(false);
+    auto context = fixture.createSubmittedContext();
 
-    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
-    aubManager.createMockAubFileStream = true;
-    aubManager.initialize();
-    auto stream = aubManager.getMockAubFileStream();
-    ASSERT_NE(nullptr, stream);
+    EXPECT_CALL(*fixture.stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, _)).Times(0);
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.aubManager->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000});
+    fixture.verifyAndAllowAnyStreamAccess();
 
-    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(::testing::AnyNumber());
-
-    CreateHardwareContext2Params params = {3u, hardwareContextId::invalidContextId};
-    auto context = aubManager.createHardwareContext2(params, defaultDevice, defaultEngine, 0);
-    context->initialize();
-    context->submitBatchBuffer(0x100, false);
-
-    EXPECT_CALL(*stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, _)).Times(0);
-    aubManager.freeMemory(0x1000000, 0x10000);
-    ::testing::Mock::VerifyAndClearExpectations(stream);
-
-    EXPECT_TRUE(aubManager.releaseHardwareContext(context));
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
 }
 
-TEST(AubManagerTlbInvalidation, givenThrowOnErrorAndTlbInvalidationAckNeverReceivedWhenFreeingMemoryAfterSubmissionThenErrorIsThrown) {
+TEST(AubManagerTlbInvalidation, givenThrowOnErrorAndTlbInvalidationAckNeverReceivedWhenWritingMemoryAfterFreeThenAllTlbsAreInvalidatedAndNoErrorIsThrown) {
     TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(true);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
 
-    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile, {}, true);
-    aubManager.createMockAubFileStream = true;
+    fixture.expectAllTlbsInvalidated(1);
+    EXPECT_CALL(*fixture.stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxAckStatusReads).WillRepeatedly(Return(1u));
+    EXPECT_CALL(*fixture.stream, registerPoll(tlbInvalidationDescriptorDword0, _, _, _, _)).Times(0);
+    EXPECT_NO_THROW(fixture.aubManager->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000}));
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenThrowOnErrorAndTlbInvalidationAckReceivedWhenWritingMemoryAfterFreeThenAllTlbsAreInvalidatedAndAckPollIsRecorded) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    AubManagerTlbInvalidationFixture fixture;
+    fixture.setUp(true);
+    auto context = fixture.createSubmittedContext();
+    fixture.aubManager->freeMemory(0x1000000, 0x10000);
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    fixture.expectAllTlbsInvalidated(1);
+    EXPECT_CALL(*fixture.stream, readMMIO(tlbInvalidationDescriptorDword0)).WillOnce(Return(1u)).WillOnce(Return(0u));
+    EXPECT_CALL(*fixture.stream, registerPoll(tlbInvalidationDescriptorDword0, 0b1u, 0u, false, static_cast<uint32_t>(CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort))).Times(1);
+    EXPECT_NO_THROW(fixture.aubManager->writeMemory2({0x1000000, fixture.bytes, sizeof(fixture.bytes), MEMORY_BANK_SYSTEM, 0, 0x1000}));
+    fixture.verifyAndAllowAnyStreamAccess();
+
+    EXPECT_TRUE(fixture.aubManager->releaseHardwareContext(context));
+}
+
+TEST(AubManagerTlbInvalidation, givenRequestedTlbInvalidationAndNotInitializedAubManagerWhenReservingPhysicalMemoryThenRequestIsKept) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    MockAubManager aubManager(createGpuFunc(), 1, defaultHBMSizePerDevice, 0u, true, mode::aubFile);
+    aubManager.physicalAddressAllocator = std::make_unique<PhysicalAddressAllocatorSimple>();
+    aubManager.gpu->requestTlbInvalidation(1);
+
+    PhysicalAllocationInfo physicalAllocInfo{};
+    EXPECT_TRUE(aubManager.reservePhysicalMemory({0x1000000, nullptr, 0x1000, MEMORY_BANK_SYSTEM, 0, 0x1000}, physicalAllocInfo));
+
+    MockAubStream stream;
+    EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(mode::tbx));
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+    EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).WillOnce(Return(0u));
+    aubManager.gpu->invalidateRequestedTlbs(stream);
+}
+
+TEST(AubManagerTlbInvalidation, givenRequestedTlbInvalidationAndShm4ModeWhenReservingOnlyPhysicalSpaceThenAllTlbsAreInvalidatedOnce) {
+    TEST_REQUIRES(HwMatcher::coreUsesAsidTlbInvalidationDescriptor(gpu.get()));
+    constexpr size_t bankSize = 0x4000000;
+    std::vector<uint8_t *> sysMem(bankSize / 0x1000, nullptr);
+    std::vector<uint8_t *> localMem(bankSize / 0x1000, nullptr);
+    SharedMemoryInfo sharedMemoryInfo = {reinterpret_cast<uint8_t *>(sysMem.data()), bankSize, reinterpret_cast<uint8_t *>(localMem.data()), bankSize};
+    MockAubManager aubManager(createGpuFunc(), 1, bankSize, 0u, false, mode::tbxShm4, sharedMemoryInfo);
     aubManager.initialize();
-    auto stream = aubManager.getMockAubFileStream();
+    auto stream = static_cast<MockReadMMIOTbxShmStream *>(aubManager.streamTbxShm.get());
     ASSERT_NE(nullptr, stream);
 
-    EXPECT_CALL(*stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, freeMemory(_, _, _)).Times(::testing::AnyNumber());
-    EXPECT_CALL(*stream, readMMIO(_)).WillRepeatedly(Return(0u));
-    EXPECT_CALL(*stream, readMMIO(tlbInvalidationDescriptorDword0)).WillRepeatedly(Return(1u));
-
-    CreateHardwareContext2Params params = {3u, hardwareContextId::invalidContextId};
-    auto context = aubManager.createHardwareContext2(params, defaultDevice, defaultEngine, 0);
-    context->initialize();
-    context->submitBatchBuffer(0x100, false);
-
-    EXPECT_THROW(aubManager.freeMemory(0x1000000, 0x10000), std::runtime_error);
-    ::testing::Mock::VerifyAndClearExpectations(stream);
-
-    EXPECT_TRUE(aubManager.releaseHardwareContext(context));
+    EXPECT_CALL(*stream, readMMIO(tlbInvalidationDescriptorDword0)).WillOnce(Return(0u));
+    aubManager.gpu->requestTlbInvalidation(1);
+    PhysicalAllocationInfo physicalAllocInfo{};
+    EXPECT_TRUE(aubManager.reserveOnlyPhysicalSpace({0x1000000, nullptr, 0x1000, MEMORY_BANK_SYSTEM, 0, 0x1000}, physicalAllocInfo));
+    EXPECT_TRUE(aubManager.reserveOnlyPhysicalSpace({0x1001000, nullptr, 0x1000, MEMORY_BANK_SYSTEM, 0, 0x1000}, physicalAllocInfo));
 }

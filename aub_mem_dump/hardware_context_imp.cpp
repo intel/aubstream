@@ -94,6 +94,7 @@ void HardwareContextImp::initialize() {
     ggttGlobalHWSP = allocator.alignedAlloc(sizeHWSP, alignment);
 
     auto ggttLock = ggtt.obtainUniqueLock();
+    csTraits.gpu->invalidateRequestedTlbs(stream);
 
     stream.writeMemory(
         &ggtt,
@@ -376,6 +377,7 @@ void HardwareContextImp::submitContextsAndMarkSubmitted() {
 
 void HardwareContextImp::writeMemory2(AllocationParams allocationParams) {
     auto lock = stream.obtainPpgttLock();
+    csTraits.gpu->invalidateRequestedTlbs(stream);
 
     allocationParams.pageSize = csTraits.getSupportedPageSize(allocationParams.memoryBanks, allocationParams.pageSize);
     stream.writeMemory(&ppgtt, allocationParams);

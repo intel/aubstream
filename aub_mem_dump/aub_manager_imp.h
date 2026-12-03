@@ -90,6 +90,7 @@ class AubManagerImp : public AubManager {
     virtual void createStream();
     AubStream *getStream() const;
     void removeGpuVa(uint64_t gfxAddress, size_t size, bool releasePhysicalMemory);
+    void invalidateRequestedTlbs();
     void throwErrorIfEnabled(const std::string &) const;
 
     std::unique_ptr<Gpu> gpu;

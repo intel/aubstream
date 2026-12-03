@@ -56,6 +56,20 @@ void Gpu::initializeGlobalMMIO(AubStream &stream, uint32_t devicesCount, uint64_
     }
 }
 
+void Gpu::requestTlbInvalidation(uint32_t devicesCount) const {
+    std::lock_guard<std::mutex> lock(requestedTlbInvalidationMutex);
+    devicesCountWithRequestedTlbInvalidation = devicesCount;
+}
+
+void Gpu::invalidateRequestedTlbs(AubStream &stream) const {
+    std::lock_guard<std::mutex> lock(requestedTlbInvalidationMutex);
+    if (devicesCountWithRequestedTlbInvalidation == 0) {
+        return;
+    }
+    invalidateAllTLBs(stream, devicesCountWithRequestedTlbInvalidation);
+    devicesCountWithRequestedTlbInvalidation = 0;
+}
+
 void Gpu::injectMMIOs(AubStream &stream, uint32_t devicesCount) const {
     uint32_t mmioDevice = 0;
 
