@@ -1015,7 +1015,7 @@ HWTEST_F(HardwareContextTest, givenContextWhenSubmittingThenUseExeclistPortSubmi
     EXPECT_CALL(stream, writeMMIO(csHelper.mmioEngine + 0x2550, 1, 0xffffffff)).Times(1);
 
     context0.submitBatchBuffer(0x100, false);
-    EXPECT_FALSE(context0.isActive());
+    EXPECT_TRUE(context0.isActive());
 }
 
 HWTEST_F(HardwareContextTest, givenExeclistSubmitPortSubmissionDisabledWhenSubmittingThenSQSubmissionIsUsed, HwMatcher::coreEqualGreaterXe3p) {
@@ -1146,6 +1146,96 @@ TEST_F(HardwareContextTest, isActiveMustReturnProperValue) {
 
     EXPECT_CALL(stream, readMMIO(_)).Times(2).WillOnce(::testing::Return(0x80)).WillOnce(::testing::Return(context.contextId << 7));
     EXPECT_TRUE(context.isActive());
+}
+
+TEST_F(HardwareContextTest, givenGroupContextWhenItsGroupIsLastSubmittedOnEngineThenIsActiveReturnsTrue) {
+    TEST_REQUIRES(gpu->gfxCoreFamily >= CoreFamily::XeHpcCore);
+
+    PhysicalAddressAllocatorSimple allocator;
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    GroupContextHelper helper;
+    auto contextGroupCount = gpu->getContextGroupCount();
+    for (auto i = 0u; i < arrayCount(helper.contextGroups); i++) {
+        for (auto j = 0u; j < arrayCount(helper.contextGroups[i]); j++) {
+            helper.contextGroups[i][j].resize(2);
+            helper.contextGroups[i][j][0].contexts.resize(contextGroupCount);
+            helper.contextGroups[i][j][1].contexts.resize(contextGroupCount);
+        }
+    }
+    auto firstGroup = &helper.contextGroups[defaultDevice][defaultEngine][0];
+    auto secondGroup = &helper.contextGroups[defaultDevice][defaultEngine][1];
+
+    HardwareContextImp firstGroupContext0(0, stream, csHelper, ggtt, ppgtt, firstGroup, hardwareContextFlags::contextGroup);
+    firstGroupContext0.initialize();
+    HardwareContextImp firstGroupContext1(0, stream, csHelper, ggtt, ppgtt, firstGroup, hardwareContextFlags::contextGroup);
+    firstGroupContext1.initialize();
+    HardwareContextImp secondGroupContext(0, stream, csHelper, ggtt, ppgtt, secondGroup, hardwareContextFlags::contextGroup);
+    secondGroupContext.initialize();
+    HardwareContextImp standaloneContext(0, stream, csHelper, ggtt, ppgtt, 0);
+    standaloneContext.initialize();
+    ::testing::Mock::VerifyAndClearExpectations(&stream);
+
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+
+    EXPECT_FALSE(firstGroupContext0.isActive());
+    EXPECT_FALSE(secondGroupContext.isActive());
+
+    firstGroupContext1.submitBatchBuffer(0x100, false);
+    EXPECT_TRUE(firstGroupContext0.isActive());
+    EXPECT_TRUE(firstGroupContext1.isActive());
+    EXPECT_FALSE(secondGroupContext.isActive());
+
+    secondGroupContext.submitBatchBuffer(0x100, false);
+    EXPECT_FALSE(firstGroupContext0.isActive());
+    EXPECT_FALSE(firstGroupContext1.isActive());
+    EXPECT_TRUE(secondGroupContext.isActive());
+
+    firstGroupContext0.resubmit();
+    EXPECT_TRUE(firstGroupContext0.isActive());
+    EXPECT_FALSE(secondGroupContext.isActive());
+
+    standaloneContext.submitBatchBuffer(0x100, false);
+    EXPECT_FALSE(firstGroupContext0.isActive());
+    EXPECT_FALSE(secondGroupContext.isActive());
+}
+
+TEST_F(HardwareContextTest, givenGroupContextInitializedAfterItsGroupWasSubmittedWhenCheckingIsActiveThenFalseIsReturnedUntilGroupIsSubmittedAgain) {
+    TEST_REQUIRES(gpu->gfxCoreFamily >= CoreFamily::XeHpcCore);
+
+    PhysicalAddressAllocatorSimple allocator;
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    GroupContextHelper helper;
+    auto contextGroupCount = gpu->getContextGroupCount();
+    for (auto i = 0u; i < arrayCount(helper.contextGroups); i++) {
+        for (auto j = 0u; j < arrayCount(helper.contextGroups[i]); j++) {
+            helper.contextGroups[i][j].resize(1);
+            helper.contextGroups[i][j][0].contexts.resize(contextGroupCount);
+        }
+    }
+    auto group = &helper.contextGroups[defaultDevice][defaultEngine][0];
+
+    HardwareContextImp submittedContext(0, stream, csHelper, ggtt, ppgtt, group, hardwareContextFlags::contextGroup);
+    submittedContext.initialize();
+    ::testing::Mock::VerifyAndClearExpectations(&stream);
+    EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
+
+    submittedContext.submitBatchBuffer(0x100, false);
+    EXPECT_TRUE(submittedContext.isActive());
+
+    HardwareContextImp lateContext(0, stream, csHelper, ggtt, ppgtt, group, hardwareContextFlags::contextGroup);
+    lateContext.initialize();
+    EXPECT_FALSE(lateContext.isActive());
+    EXPECT_TRUE(submittedContext.isActive());
+
+    lateContext.resubmit();
+    EXPECT_TRUE(lateContext.isActive());
+    EXPECT_TRUE(submittedContext.isActive());
 }
 
 TEST_F(HardwareContextTest, givenInjectedEngineRegisterWhenHardwareContextsOnSameEngineAreInitializedOneAfterAnotherThenInjectedValueIsWrittenAfterEngineDefaultForEachContext) {

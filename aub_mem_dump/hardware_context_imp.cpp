@@ -371,9 +371,11 @@ void HardwareContextImp::submitContextsAndMarkSubmitted() {
             }
         }
         csTraits.submit(stream, contextGroup->contexts, ppgtt.getNumAddressBits() != 32);
+        csTraits.setLastSubmittedContextGroup(contextGroup);
     } else {
         submitted = true;
         csTraits.submit(stream, ggttLRCA, ppgtt.getNumAddressBits() != 32, contextId, priority);
+        csTraits.setLastSubmittedContextGroup(nullptr);
     }
 }
 
@@ -469,7 +471,8 @@ void HardwareContextImp::resubmit() {
 
 bool HardwareContextImp::isActive() {
     if (this->contextGroupId != std::numeric_limits<uint32_t>::max()) {
-        return false;
+        auto lock = csTraits.obtainUniqueLock();
+        return submitted && csTraits.isLastSubmittedContextGroup(contextGroup);
     }
     // Since this is not atimic 64b read, order of low and high part read is important.
     // Even if EXECLIST_STATUS will be modified between these reads isActive() still

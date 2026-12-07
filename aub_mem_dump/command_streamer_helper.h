@@ -22,6 +22,7 @@ namespace aub_stream {
 
 struct AubStream;
 struct Gpu;
+struct ContextGroup;
 struct HardwareContextImp;
 
 union MiContextDescriptorReg {
@@ -172,11 +173,15 @@ struct CommandStreamerHelper {
     }
     virtual bool memoryBasedPollForCompletion() const { return false; }
 
+    void setLastSubmittedContextGroup(const ContextGroup *contextGroup) const { lastSubmittedContextGroup = contextGroup; }
+    bool isLastSubmittedContextGroup(const ContextGroup *contextGroup) const { return lastSubmittedContextGroup == contextGroup; }
+
   protected:
     virtual void submitContext(AubStream &stream, std::vector<MiContextDescriptorReg> &contextDescriptor) const = 0;
     virtual void setPriority(MiContextDescriptorReg &contextDescriptor, uint32_t priority) const {};
     void applyInjectedMMIOsToLRI(uint32_t *pLRI, uint32_t numRegs) const;
     mutable std::mutex mutex;
+    mutable const ContextGroup *lastSubmittedContextGroup = nullptr;
 };
 
 struct CommandStreamerHelperRcs : public CommandStreamerHelper {
