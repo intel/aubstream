@@ -211,6 +211,13 @@ void HardwareContextImp::pollForCompletion() {
     }
 }
 
+bool HardwareContextImp::pollForCompletionWithTimeout(uint32_t timeoutMs) {
+    if (csTraits.memoryBasedPollForCompletion()) {
+        return stream.gttMemoryPollWithTimeout(&ggtt, ggttContextFence, contextFenceValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::GreaterEqual, timeoutMs);
+    }
+    return csTraits.pollForCompletionWithTimeout(stream, timeoutMs);
+}
+
 void HardwareContextImp::pollForFenceCompletion() {
     uint32_t currentValue = 0;
     size_t pageSize = csTraits.isMemorySupported(ggtt.getMemoryBank(), 65536u)

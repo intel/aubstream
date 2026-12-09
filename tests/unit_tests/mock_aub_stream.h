@@ -91,6 +91,8 @@ struct MockTbxStream : public TbxStream {
 
     MOCK_METHOD5(registerPoll, void(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction));
     MOCK_METHOD3(memoryPoll, void(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode));
+    MOCK_METHOD6(registerPollWithTimeout, bool(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs));
+    MOCK_METHOD4(memoryPollWithTimeout, bool(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs));
     MOCK_METHOD3(writeMMIO, void(uint32_t offset, uint32_t value, uint32_t mask));
     MOCK_METHOD1(readMMIO, uint32_t(uint32_t offset));
     MOCK_METHOD2(writePCICFG, void(uint32_t offset, uint32_t value));
@@ -131,6 +133,8 @@ struct MockTbxShmStream : public TbxShmStream {
 
     MOCK_METHOD5(registerPoll, void(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction));
     MOCK_METHOD3(memoryPoll, void(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode));
+    MOCK_METHOD6(registerPollWithTimeout, bool(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs));
+    MOCK_METHOD4(memoryPollWithTimeout, bool(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs));
     MOCK_METHOD3(writeMMIO, void(uint32_t offset, uint32_t value, uint32_t mask));
     MOCK_METHOD1(readMMIO, uint32_t(uint32_t offset));
     MOCK_METHOD2(writePCICFG, void(uint32_t offset, uint32_t value));

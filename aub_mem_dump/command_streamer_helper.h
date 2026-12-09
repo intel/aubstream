@@ -152,6 +152,7 @@ struct CommandStreamerHelper {
     virtual void submit(AubStream &stream, const std::vector<HardwareContextImp *> &hwContexts, bool is48Bits) const;
     virtual uint32_t getPollForCompletionMask() const { return 0x00000100; }
     void pollForCompletion(AubStream &stream) const;
+    bool pollForCompletionWithTimeout(AubStream &stream, uint32_t timeoutMs) const;
     void initializeEngineMMIO(AubStream &stream) const;
     virtual const MMIOList getEngineMMIO() const = 0;
 

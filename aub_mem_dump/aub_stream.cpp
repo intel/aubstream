@@ -27,6 +27,22 @@ void AubStream::gttMemoryPoll(GGTT *ggtt, uint64_t gfxAddress, uint32_t value, u
     memoryPoll(pageWalker.entries, value, compareMode);
 }
 
+bool AubStream::gttMemoryPollWithTimeout(GGTT *ggtt, uint64_t gfxAddress, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) {
+    PageTableWalker pageWalker;
+    {
+        auto lock = ggtt->obtainUniqueLock();
+        pageWalker.walkMemory(ggtt, gfxAddress, sizeof(value), PhysicalAddressAllocator::mainBank, ggtt->getPageSize(), PageTableWalker::WalkMode::Expect, nullptr);
+    }
+    return memoryPollWithTimeout(pageWalker.entries, value, compareMode, timeoutMs);
+}
+
+bool AubStream::hasPollTimedOut(std::chrono::steady_clock::time_point startTime, uint32_t timeoutMs) {
+    if (timeoutMs == noPollTimeout) {
+        return false;
+    }
+    return std::chrono::steady_clock::now() - startTime >= std::chrono::milliseconds(timeoutMs);
+}
+
 void AubStream::expectMemory(GGTT *ggtt, uint64_t gfxAddress, const void *memory, size_t size, uint32_t compareOperation) {
     PageTableWalker pageWalker;
     {

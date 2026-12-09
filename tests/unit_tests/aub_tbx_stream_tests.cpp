@@ -29,6 +29,7 @@ struct MockAubTbxStream : public AubTbxStream {
     using AubTbxStream::AubTbxStream;
 
     using AubTbxStream::expectMemoryTable;
+    using AubTbxStream::memoryPollWithTimeout;
     using AubTbxStream::readDiscontiguousPages;
     using AubTbxStream::reserveContiguousPages;
     using AubTbxStream::writeContiguousPages;
@@ -39,6 +40,7 @@ struct MockAubShmStream : public AubShmStream {
     using AubShmStream::AubShmStream;
 
     using AubShmStream::expectMemoryTable;
+    using AubShmStream::memoryPollWithTimeout;
     using AubShmStream::readDiscontiguousPages;
     using AubShmStream::reserveContiguousPages;
     using AubShmStream::writeContiguousPages;
@@ -481,4 +483,180 @@ TEST(AubShmStreamTest, SocketProperClosingAtModeTbxShmWhenCloseSocketFunctionIsC
     EXPECT_CALL(*socket, close()).Times(1);
 
     aubManager.closeSocket();
+}
+
+struct PollTimeoutTbxStream : public TbxStream {
+    using TbxStream::memoryPollWithTimeout;
+};
+
+struct PollTimeoutTbxShmStream : public TbxShmStream {
+    PollTimeoutTbxShmStream() : TbxShmStream(mode::tbxShm) {}
+    using TbxShmStream::memoryPollWithTimeout;
+    using TbxShmStream::translatePhysicalAddressToSystemMemory;
+};
+
+constexpr uint32_t pollRegisterOffset = 0x2234;
+constexpr uint32_t pollRegisterMask = 0x100;
+constexpr uint32_t pollMemoryValue = 1u;
+constexpr uint32_t pollTimeoutMs = 5u;
+
+TEST(TbxStream, givenRegisterValueNotReachedWhenPollingRegisterWithTimeoutThenFalseIsReturned) {
+    PollTimeoutTbxStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    stream.socket = socket;
+
+    EXPECT_CALL(*socket, readMMIO(pollRegisterOffset, _)).WillRepeatedly(::testing::DoAll(::testing::SetArgPointee<1>(0u), ::testing::Return(true)));
+
+    EXPECT_FALSE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, pollRegisterMask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, 0u));
+}
+
+TEST(TbxStream, givenRegisterValueReachedWhenPollingRegisterWithTimeoutThenTrueIsReturned) {
+    PollTimeoutTbxStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    stream.socket = socket;
+
+    EXPECT_CALL(*socket, readMMIO(pollRegisterOffset, _)).WillOnce(::testing::DoAll(::testing::SetArgPointee<1>(pollRegisterMask), ::testing::Return(true)));
+
+    EXPECT_TRUE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, pollRegisterMask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, 0u));
+}
+
+TEST(TbxStream, givenMemoryValueNotReachedWhenPollingMemoryWithTimeoutThenFalseIsReturnedAndReachedValueReturnsTrue) {
+    PollTimeoutTbxStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    socket->frontdoorMode = true;
+    stream.socket = socket;
+    uint32_t memoryValue = 0u;
+    const std::vector<PageInfo> entries = {{0x1000, sizeof(uint32_t), false, 0}};
+
+    EXPECT_CALL(*socket, readMemoryExt(_, _, sizeof(uint32_t), _)).WillRepeatedly(::testing::Invoke([&memoryValue](uint64_t offset, void *data, size_t size, bool isLocalMem) {
+        *static_cast<uint32_t *>(data) = memoryValue;
+        return true;
+    }));
+
+    EXPECT_FALSE(stream.memoryPollWithTimeout(entries, pollMemoryValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::Equal, 0u));
+
+    memoryValue = pollMemoryValue;
+    EXPECT_TRUE(stream.memoryPollWithTimeout(entries, pollMemoryValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::Equal, 0u));
+}
+
+TEST(TbxStream, givenRegisterReadFailureWhenPollingRegisterWithTimeoutThenFalseIsReturned) {
+    PollTimeoutTbxStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    stream.socket = socket;
+
+    EXPECT_CALL(*socket, readMMIO(pollRegisterOffset, _)).WillOnce(::testing::Return(false));
+
+    EXPECT_FALSE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, pollRegisterMask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, pollTimeoutMs));
+}
+
+TEST(TbxStream, givenMemoryReadFailureWhenPollingMemoryWithTimeoutThenFalseIsReturned) {
+    PollTimeoutTbxStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    socket->frontdoorMode = true;
+    stream.socket = socket;
+    const std::vector<PageInfo> entries = {{0x1000, sizeof(uint32_t), false, 0}};
+
+    EXPECT_CALL(*socket, readMemoryExt(_, _, sizeof(uint32_t), _)).WillOnce(::testing::Return(false));
+
+    EXPECT_FALSE(stream.memoryPollWithTimeout(entries, pollMemoryValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::Equal, pollTimeoutMs));
+}
+
+TEST(TbxShmStream, givenRegisterReadFailureWhenPollingRegisterWithTimeoutThenFalseIsReturned) {
+    PollTimeoutTbxShmStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    stream.socket = socket;
+
+    EXPECT_CALL(*socket, readMMIO(pollRegisterOffset, _)).WillOnce(::testing::Return(false));
+
+    EXPECT_FALSE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, 0u, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, pollTimeoutMs));
+}
+
+TEST(TbxShmStream, givenRegisterValueNotReachedWhenPollingRegisterWithTimeoutThenFalseIsReturnedAndReachedValueReturnsTrue) {
+    PollTimeoutTbxShmStream stream;
+    auto socket = new ::testing::NiceMock<MockTbxSocketsImp>();
+    stream.socket = socket;
+    uint32_t registerValue = 0u;
+
+    EXPECT_CALL(*socket, readMMIO(pollRegisterOffset, _)).WillRepeatedly(::testing::Invoke([&registerValue](uint32_t offset, uint32_t *data) {
+        *data = registerValue;
+        return true;
+    }));
+
+    EXPECT_FALSE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, pollRegisterMask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, 0u));
+
+    registerValue = pollRegisterMask;
+    EXPECT_TRUE(stream.registerPollWithTimeout(pollRegisterOffset, pollRegisterMask, pollRegisterMask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, 0u));
+}
+
+TEST(TbxShmStream, givenMemoryValueNotReachedWhenPollingMemoryWithTimeoutThenFalseIsReturnedAndReachedValueReturnsTrue) {
+    PollTimeoutTbxShmStream stream;
+    uint32_t memoryValue = 0u;
+    stream.translatePhysicalAddressToSystemMemory = [&memoryValue](uint64_t physAddress, size_t size, bool isLocalMemory, void *&p, size_t &availableSize) {
+        p = &memoryValue;
+        availableSize = sizeof(memoryValue);
+    };
+    const std::vector<PageInfo> entries = {{0x1000, sizeof(uint32_t), false, 0}};
+
+    EXPECT_FALSE(stream.memoryPollWithTimeout(entries, pollMemoryValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::Equal, 0u));
+
+    memoryValue = pollMemoryValue;
+    EXPECT_TRUE(stream.memoryPollWithTimeout(entries, pollMemoryValue, CmdServicesMemTraceMemoryPoll::ComparisonValues::Equal, 0u));
+}
+
+TEST(AubTbxStream, givenAubFileStreamNotPausedWhenPollingWithTimeoutThenAubFileIsPolledAndTbxResultIsReturned) {
+    auto fileStream = std::make_unique<MockAubFileStream>();
+    auto tbxStream = std::make_unique<MockTbxStream>();
+    auto aubTbxStream = std::make_unique<MockAubTbxStream>(*fileStream.get(), *tbxStream.get());
+
+    EXPECT_CALL(*fileStream, registerPoll(_, _, _, _, _)).Times(1);
+    EXPECT_CALL(*tbxStream, registerPollWithTimeout(_, _, _, _, _, pollTimeoutMs)).WillOnce(::testing::Return(false));
+    EXPECT_CALL(*fileStream, memoryPoll(_, _, _)).Times(1);
+    EXPECT_CALL(*tbxStream, memoryPollWithTimeout(_, _, _, pollTimeoutMs)).WillOnce(::testing::Return(true));
+
+    EXPECT_FALSE(aubTbxStream->registerPollWithTimeout(10, 10, 10, false, 10, pollTimeoutMs));
+    EXPECT_TRUE(aubTbxStream->memoryPollWithTimeout({}, 10, 10, pollTimeoutMs));
+}
+
+TEST(AubTbxStream, givenAubFileStreamPausedWhenPollingWithTimeoutThenOnlyTbxStreamIsPolled) {
+    auto fileStream = std::make_unique<MockAubFileStream>();
+    auto tbxStream = std::make_unique<MockTbxStream>();
+    auto aubTbxStream = std::make_unique<MockAubTbxStream>(*fileStream.get(), *tbxStream.get());
+    aubTbxStream->pauseAubFileStream(true);
+
+    EXPECT_CALL(*fileStream, registerPoll(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*tbxStream, registerPollWithTimeout(_, _, _, _, _, pollTimeoutMs)).WillOnce(::testing::Return(true));
+    EXPECT_CALL(*fileStream, memoryPoll(_, _, _)).Times(0);
+    EXPECT_CALL(*tbxStream, memoryPollWithTimeout(_, _, _, pollTimeoutMs)).WillOnce(::testing::Return(false));
+
+    EXPECT_TRUE(aubTbxStream->registerPollWithTimeout(10, 10, 10, false, 10, pollTimeoutMs));
+    EXPECT_FALSE(aubTbxStream->memoryPollWithTimeout({}, 10, 10, pollTimeoutMs));
+}
+
+TEST(AubShmStream, givenAubFileStreamNotPausedWhenPollingWithTimeoutThenAubFileIsPolledAndShmResultIsReturned) {
+    auto fileStream = std::make_unique<MockAubFileStream>();
+    auto tbxShmStream = std::make_unique<MockTbxShmStream>(mode::aubFileAndShm);
+    auto aubShmStream = std::make_unique<MockAubShmStream>(*fileStream.get(), *tbxShmStream.get());
+
+    EXPECT_CALL(*fileStream, registerPoll(_, _, _, _, _)).Times(1);
+    EXPECT_CALL(*tbxShmStream, registerPollWithTimeout(_, _, _, _, _, pollTimeoutMs)).WillOnce(::testing::Return(false));
+    EXPECT_CALL(*fileStream, memoryPoll(_, _, _)).Times(1);
+    EXPECT_CALL(*tbxShmStream, memoryPollWithTimeout(_, _, _, pollTimeoutMs)).WillOnce(::testing::Return(true));
+
+    EXPECT_FALSE(aubShmStream->registerPollWithTimeout(10, 10, 10, false, 10, pollTimeoutMs));
+    EXPECT_TRUE(aubShmStream->memoryPollWithTimeout({}, 10, 10, pollTimeoutMs));
+}
+
+TEST(AubShmStream, givenAubFileStreamPausedWhenPollingWithTimeoutThenOnlyShmStreamIsPolled) {
+    auto fileStream = std::make_unique<MockAubFileStream>();
+    auto tbxShmStream = std::make_unique<MockTbxShmStream>(mode::aubFileAndShm);
+    auto aubShmStream = std::make_unique<MockAubShmStream>(*fileStream.get(), *tbxShmStream.get());
+    aubShmStream->pauseAubFileStream(true);
+
+    EXPECT_CALL(*fileStream, registerPoll(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*tbxShmStream, registerPollWithTimeout(_, _, _, _, _, pollTimeoutMs)).WillOnce(::testing::Return(true));
+    EXPECT_CALL(*fileStream, memoryPoll(_, _, _)).Times(0);
+    EXPECT_CALL(*tbxShmStream, memoryPollWithTimeout(_, _, _, pollTimeoutMs)).WillOnce(::testing::Return(false));
+
+    EXPECT_TRUE(aubShmStream->registerPollWithTimeout(10, 10, 10, false, 10, pollTimeoutMs));
+    EXPECT_FALSE(aubShmStream->memoryPollWithTimeout({}, 10, 10, pollTimeoutMs));
 }

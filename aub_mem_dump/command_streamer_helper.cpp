@@ -277,13 +277,19 @@ void CommandStreamerHelper::initializeEngineMMIO(AubStream &stream) const {
 }
 
 void CommandStreamerHelper::pollForCompletion(AubStream &stream) const {
-    bool pollNotEqual = false;
-    stream.registerPoll(
-        mmioEngine + 0x2234, // EXECLIST_STATUS
+    pollForCompletionWithTimeout(stream, AubStream::noPollTimeout);
+}
+
+bool CommandStreamerHelper::pollForCompletionWithTimeout(AubStream &stream, uint32_t timeoutMs) const {
+    constexpr bool pollNotEqual = false;
+    constexpr uint32_t execlistStatusOffset = 0x2234;
+    return stream.registerPollWithTimeout(
+        mmioEngine + execlistStatusOffset,
         getPollForCompletionMask(),
         getPollForCompletionMask(),
         pollNotEqual,
-        CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort);
+        CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort,
+        timeoutMs);
 }
 
 void CommandStreamerHelper::addPreParserDisable(std::vector<uint32_t> &ringBuffer, bool disable) const {

@@ -9,6 +9,7 @@
 #include "aub_mem_dump/family_mapper.h"
 #include "aub_mem_dump/hardware_context_imp.h"
 #include "aub_mem_dump/memory_banks.h"
+#include "aub_mem_dump/null_hardware_context.h"
 #include "aub_mem_dump/options.h"
 #include "aub_mem_dump/misc_helpers.h"
 #include "aub_mem_dump/page_table.h"
@@ -25,6 +26,7 @@
 #include "test.h"
 #include "aub_mem_dump/memcpy_s.h"
 #include <memory>
+#include <optional>
 
 using namespace aub_stream;
 using ::testing::_;
@@ -1263,4 +1265,68 @@ TEST_F(HardwareContextTest, givenInjectedEngineRegisterWhenHardwareContextsOnSam
 
     firstContext.initialize();
     secondContext.initialize();
+}
+
+struct MockCommandStreamerHelperWithRegisterPoll : public MockCommandStreamerHelperWithMemoryPoll {
+    using MockCommandStreamerHelperWithMemoryPoll::MockCommandStreamerHelperWithMemoryPoll;
+
+    bool memoryBasedPollForCompletion() const override { return false; }
+};
+
+struct PollTimeoutAubStream : public MockAubStream {
+    bool registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) override {
+        registerPollTimeoutMs = timeoutMs;
+        return pollResult;
+    }
+
+    bool gttMemoryPollWithTimeout(GGTT *ggtt, uint64_t gfxAddress, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) override {
+        memoryPollTimeoutMs = timeoutMs;
+        return pollResult;
+    }
+
+    std::optional<uint32_t> registerPollTimeoutMs;
+    std::optional<uint32_t> memoryPollTimeoutMs;
+    bool pollResult = false;
+};
+
+TEST_F(HardwareContextTest, givenMemoryBasedPollForCompletionWhenPollingForCompletionWithTimeoutThenMemoryPollResultIsReturned) {
+    PhysicalAddressAllocatorSimple allocator;
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    MockCommandStreamerHelperWithMemoryPoll csHelper(defaultDevice, 0);
+    csHelper.gpu = gpu.get();
+    PollTimeoutAubStream pollStream;
+    HardwareContextImp context(0, pollStream, csHelper, ggtt, ppgtt, 0);
+    constexpr uint32_t timeoutMs = 7u;
+
+    EXPECT_FALSE(context.pollForCompletionWithTimeout(timeoutMs));
+    EXPECT_EQ(timeoutMs, pollStream.memoryPollTimeoutMs);
+    EXPECT_FALSE(pollStream.registerPollTimeoutMs.has_value());
+
+    pollStream.pollResult = true;
+    EXPECT_TRUE(context.pollForCompletionWithTimeout(timeoutMs));
+}
+
+TEST_F(HardwareContextTest, givenRegisterBasedPollForCompletionWhenPollingForCompletionWithTimeoutThenRegisterPollResultIsReturned) {
+    PhysicalAddressAllocatorSimple allocator;
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    MockCommandStreamerHelperWithRegisterPoll csHelper(defaultDevice, 0);
+    csHelper.gpu = gpu.get();
+    PollTimeoutAubStream pollStream;
+    HardwareContextImp context(0, pollStream, csHelper, ggtt, ppgtt, 0);
+    constexpr uint32_t timeoutMs = 7u;
+
+    EXPECT_FALSE(context.pollForCompletionWithTimeout(timeoutMs));
+    EXPECT_EQ(timeoutMs, pollStream.registerPollTimeoutMs);
+    EXPECT_FALSE(pollStream.memoryPollTimeoutMs.has_value());
+
+    pollStream.pollResult = true;
+    EXPECT_TRUE(context.pollForCompletionWithTimeout(timeoutMs));
+}
+
+TEST(NullHardwareContext, whenPollingForCompletionWithTimeoutThenTrueIsReturned) {
+    NullHardwareContext context;
+
+    EXPECT_TRUE(context.pollForCompletionWithTimeout(0u));
 }

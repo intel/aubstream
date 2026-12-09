@@ -77,28 +77,42 @@ void TbxStream::readDiscontiguousPages(void *memory, size_t size, const std::vec
 }
 
 void TbxStream::memoryPoll(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode) {
+    TbxStream::memoryPollWithTimeout(entries, value, compareMode, noPollTimeout);
+}
+
+bool TbxStream::memoryPollWithTimeout(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) {
     assert(entries.size() == 1);
+    const auto startTime = std::chrono::steady_clock::now();
     bool matches = false;
 
     do {
         uint32_t readValue = 0;
         auto status = socket->readMemory(entries[0].physicalAddress, &readValue, sizeof(readValue), entries[0].isLocalMemory);
         if (!status) {
-            break;
+            return false;
         }
 
         matches = compareMemory(readValue, value, compareMode);
+        if (!matches && hasPollTimedOut(startTime, timeoutMs)) {
+            return false;
+        }
     } while (!matches);
+    return true;
 }
 
 void TbxStream::registerPoll(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction) {
+    TbxStream::registerPollWithTimeout(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction, noPollTimeout);
+}
+
+bool TbxStream::registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) {
+    const auto startTime = std::chrono::steady_clock::now();
     bool matches = false;
     do {
         uint32_t value = 0;
         auto status = socket->readMMIO(registerOffset, &value);
 
         if (!status) {
-            break;
+            return false;
         }
 
         matches = ((value & mask) == desiredValue);
@@ -108,7 +122,11 @@ void TbxStream::registerPoll(uint32_t registerOffset, uint32_t mask, uint32_t de
 
         PRINT_LOG_VERBOSE(" EXECLIST_STATUS = %d \n", value);
 
+        if (matches == pollNotEqual && hasPollTimedOut(startTime, timeoutMs)) {
+            return false;
+        }
     } while (matches == pollNotEqual);
+    return true;
 }
 
 void TbxStream::writeMMIO(uint32_t offset, uint32_t value, uint32_t mask) {

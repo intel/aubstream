@@ -83,17 +83,33 @@ void TbxShmStream::readDiscontiguousPages(void *memory, size_t size, const std::
 }
 
 void TbxShmStream::registerPoll(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction) {
+    TbxShmStream::registerPollWithTimeout(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction, noPollTimeout);
+}
+
+bool TbxShmStream::registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) {
+    const auto startTime = std::chrono::steady_clock::now();
     bool matches = false;
     do {
         uint32_t value = 0;
-        socket->readMMIO(registerOffset, &value);
+        if (!socket->readMMIO(registerOffset, &value)) {
+            return false;
+        }
 
         matches = ((value & mask) == desiredValue);
+        if (matches == pollNotEqual && hasPollTimedOut(startTime, timeoutMs)) {
+            return false;
+        }
     } while (matches == pollNotEqual);
+    return true;
 }
 
 void TbxShmStream::memoryPoll(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode) {
+    TbxShmStream::memoryPollWithTimeout(entries, value, compareMode, noPollTimeout);
+}
+
+bool TbxShmStream::memoryPollWithTimeout(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) {
     assert(entries.size() == 1);
+    const auto startTime = std::chrono::steady_clock::now();
     bool matches = false;
 
     do {
@@ -105,7 +121,11 @@ void TbxShmStream::memoryPoll(const std::vector<PageInfo> &entries, uint32_t val
         memcpy_s(&readValue, sizeof(readValue), p, sizeof(readValue));
 
         matches = compareMemory(readValue, value, compareMode);
+        if (!matches && hasPollTimedOut(startTime, timeoutMs)) {
+            return false;
+        }
     } while (!matches);
+    return true;
 }
 
 void TbxShmStream::writeMMIO(uint32_t offset, uint32_t value, uint32_t mask) {

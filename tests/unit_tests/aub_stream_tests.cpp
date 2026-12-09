@@ -1464,3 +1464,37 @@ TEST_F(AubFileStreamWritePagesTest, givenSmallAlignedDiscontiguousEntriesWhenWri
     auto *writtenPayload = reinterpret_cast<const uint8_t *>(stream.writtenData.data() + headerSize);
     EXPECT_EQ(0, memcmp(memory.data(), writtenPayload, memory.size()));
 }
+
+TEST_F(AubStreamTest, givenStreamWithoutTimeoutSupportWhenPollingRegisterWithTimeoutThenRegisterPollIsCalledAndTrueIsReturned) {
+    constexpr uint32_t registerOffset = 0x2234;
+    constexpr uint32_t mask = 0x100;
+
+    EXPECT_CALL(stream, registerPoll(registerOffset, mask, mask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort)).Times(1);
+
+    EXPECT_TRUE(stream.registerPollWithTimeout(registerOffset, mask, mask, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort, 0u));
+}
+
+TEST_F(AubStreamTest, givenGgttWhenMemoryPollWithTimeoutIsCalledThenMemoryPollIsCalledWithCorrectParamsAndTrueIsReturned) {
+    uint64_t gfxAddress = 0x1000;
+    uint32_t expectedValue = 0x12345678;
+    uint32_t compareMode = ComparisonValues::Equal;
+
+    PhysicalAddressAllocatorSimple allocator;
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+
+    stream.writeMemory(&ggtt, gfxAddress, &expectedValue, sizeof(expectedValue), defaultMemoryBank, DataTypeHintValues::TraceNotype, 4096);
+
+    EXPECT_CALL(stream, memoryPoll(::testing::SizeIs(1), expectedValue, compareMode)).Times(1);
+
+    EXPECT_TRUE(stream.AubStream::gttMemoryPollWithTimeout(&ggtt, gfxAddress, expectedValue, compareMode, 0u));
+}
+
+TEST(AubStream, givenNoPollTimeoutWhenCheckingPollTimeoutThenItNeverExpires) {
+    struct PollTimeoutAubStream : public MockAubStreamBase {
+        using AubStream::hasPollTimedOut;
+    };
+    const auto startTime = std::chrono::steady_clock::now() - std::chrono::hours(1);
+
+    EXPECT_FALSE(PollTimeoutAubStream::hasPollTimedOut(startTime, AubStream::noPollTimeout));
+    EXPECT_TRUE(PollTimeoutAubStream::hasPollTimedOut(startTime, 0u));
+}

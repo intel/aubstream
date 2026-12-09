@@ -7,7 +7,9 @@
 
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <vector>
 #include <algorithm>
 #include <mutex>
@@ -35,10 +37,13 @@ struct AubStream {
         PAGE_TABLE_PPGTT = 1,
     };
 
+    static constexpr uint32_t noPollTimeout = std::numeric_limits<uint32_t>::max();
+
     void expectMemory(GGTT *ggtt, uint64_t gfxAddress, const void *memory, size_t size, uint32_t compareOperation);
     void expectMemory(PageTable *ppgtt, uint64_t gfxAddress, const void *memory, size_t size, uint32_t compareOperation);
 
     virtual void gttMemoryPoll(GGTT *ggtt, uint64_t gfxAddress, uint32_t value, uint32_t compareMode);
+    virtual bool gttMemoryPollWithTimeout(GGTT *ggtt, uint64_t gfxAddress, uint32_t value, uint32_t compareMode, uint32_t timeoutMs);
 
     void readMemory(PageTable *ppgtt, uint64_t gfxAddress, void *memory, size_t size, uint32_t memoryBanks, size_t pageSize);
     void readMemory(GGTT *gtt, uint64_t gfxAddress, void *memory, size_t size, uint32_t memoryBanks, size_t pageSize);
@@ -61,6 +66,10 @@ struct AubStream {
     virtual void addComment(const char *message) = 0;
     virtual bool init(int steppingValue, const GpuDescriptor &gpu) = 0;
     virtual void registerPoll(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction) = 0;
+    virtual bool registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) {
+        registerPoll(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction);
+        return true;
+    }
     virtual void writeMMIO(uint32_t offset, uint32_t value, uint32_t mask = 0xffffffff) = 0;
     virtual void writePCICFG(uint32_t offset, uint32_t value) = 0;
     virtual uint32_t readPCICFG(uint32_t offset) = 0;
@@ -96,6 +105,11 @@ struct AubStream {
     virtual void writeDiscontiguousPages(const void *memory, size_t size, const std::vector<PageInfo> &writeInfoTable, int hint) = 0;
     virtual void writeDiscontiguousPages(const std::vector<PageEntryInfo> &writeInfoTable, int addressSpace, int hint) = 0;
     virtual void memoryPoll(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode) = 0;
+    virtual bool memoryPollWithTimeout(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) {
+        memoryPoll(entries, value, compareMode);
+        return true;
+    }
+    static bool hasPollTimedOut(std::chrono::steady_clock::time_point startTime, uint32_t timeoutMs);
 
     bool compareMemory(uint32_t readValue, uint32_t expectedValue, uint32_t compareOperation);
     std::atomic<bool> dumpBinSupported = false;

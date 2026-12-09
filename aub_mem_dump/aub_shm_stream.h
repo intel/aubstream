@@ -59,6 +59,13 @@ struct AubShmStream : public AubStream {
         tbxShmStream.registerPoll(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction);
     }
 
+    bool registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t desiredValue, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) override {
+        if (!isAubFileStreamPaused) {
+            aubFileStream.registerPoll(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction);
+        }
+        return tbxShmStream.registerPollWithTimeout(registerOffset, mask, desiredValue, pollNotEqual, timeoutAction, timeoutMs);
+    }
+
     void writeMMIO(uint32_t offset, uint32_t value, uint32_t mask = 0xffffffff) override {
         if (!isAubFileStreamPaused) {
             aubFileStream.writeMMIO(offset, value, mask);
@@ -139,6 +146,13 @@ struct AubShmStream : public AubStream {
             aubFileStream.memoryPoll(entries, value, compareMode);
         }
         tbxShmStream.memoryPoll(entries, value, compareMode);
+    }
+
+    bool memoryPollWithTimeout(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) override {
+        if (!isAubFileStreamPaused) {
+            aubFileStream.memoryPoll(entries, value, compareMode);
+        }
+        return tbxShmStream.memoryPollWithTimeout(entries, value, compareMode, timeoutMs);
     }
 
     AubFileStream &aubFileStream;

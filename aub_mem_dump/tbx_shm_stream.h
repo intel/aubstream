@@ -33,6 +33,7 @@ struct TbxShmStream : public AubStream {
     void dumpSurface(PageTableType gttType, const SurfaceInfo &surfaceInfo, uint32_t handleDumpContext) override;
     bool init(int steppingValue, const GpuDescriptor &gpu) override;
     void registerPoll(uint32_t registerOffset, uint32_t mask, uint32_t value, bool pollNotEqual, uint32_t timeoutAction) override;
+    bool registerPollWithTimeout(uint32_t registerOffset, uint32_t mask, uint32_t value, bool pollNotEqual, uint32_t timeoutAction, uint32_t timeoutMs) override;
     void reserveContiguousPages(const std::vector<uint64_t> &entries) override;
     void writeMMIO(uint32_t offset, uint32_t value, uint32_t mask = 0xffffffff) override;
     uint32_t readMMIO(uint32_t offset) override;
@@ -64,6 +65,7 @@ struct TbxShmStream : public AubStream {
     void writeDiscontiguousPages(const void *memory, size_t size, const std::vector<PageInfo> &writeInfoTable, int hint) override;
     void writeDiscontiguousPages(const std::vector<PageEntryInfo> &writeInfoTable, int addressSpace, int hint) override;
     void memoryPoll(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode) override;
+    bool memoryPollWithTimeout(const std::vector<PageInfo> &entries, uint32_t value, uint32_t compareMode, uint32_t timeoutMs) override;
 
     std::chrono::time_point<std::chrono::steady_clock> lastTimeCheck{};
     virtual void checkSocketAlive();
