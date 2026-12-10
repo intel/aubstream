@@ -6,7 +6,6 @@
  */
 
 #include "aub_mem_dump/command_streamer_helper.h"
-#include "aub_mem_dump/family_mapper.h"
 #include "aub_mem_dump/gpu.h"
 
 #include "aubstream/engine_node.h"

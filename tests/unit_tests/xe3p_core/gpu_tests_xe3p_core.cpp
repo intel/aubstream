@@ -5,7 +5,6 @@
  *
  */
 
-#include "aub_mem_dump/family_mapper.h"
 #include "aub_mem_dump/gpu.h"
 #include "aub_mem_dump/memory_banks.h"
 #include "aub_mem_dump/command_streamer_helper.h"

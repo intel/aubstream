@@ -161,5 +161,7 @@ TEST(Gpu, givenXe2HpgWhenInitializingGlobalMmiosThenProgramMocsAndPatIndex) {
     EXPECT_CALL(stream, writeMMIO(0x47FC, 0b0000'0000'1111, 0xffffffff)).Times(1);
     EXPECT_CALL(stream, writeMMIO(0x4820, 0b0000'0000'1100, 0xffffffff)).Times(1);
 
+    EXPECT_CALL(stream, writeMMIO(0x00004148, 0x0000000f, 0xffffffff)).Times(1);
+
     gpu->initializeGlobalMMIO(stream, 1, 1, 0);
 }

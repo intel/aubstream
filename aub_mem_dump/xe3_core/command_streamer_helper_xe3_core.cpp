@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 Intel Corporation
+ * Copyright (C) 2024-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -336,6 +336,7 @@ const MMIOList GpuXe3Core::getGlobalMMIO() const {
         MMIOPair(0x000020ec, 0xffff0051), // CS_DEBUG_MODE1
         MMIOPair(0x00002580, 0xffff0005), // CS_CHICKEN1
 
+        MMIOPair(0x00004148, 0x0000000f),     // STATELESS_COMPRESSION_CTRL
         MMIOPair(0x00004b80, 0xffff1001),     // GACB_PERF_CTRL_REG
         MMIOPair(0x00007000, 0xffff0000),     // CACHE_MODE_0
         MMIOPair(0x00007004, 0xffff0000),     // CACHE_MODE_1

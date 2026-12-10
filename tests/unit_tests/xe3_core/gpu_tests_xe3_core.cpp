@@ -62,6 +62,7 @@ TEST(Gpu, givenXe3WhenInitializingGlobalMmiosThenProgramMocsAndPatIndex) {
     EXPECT_CALL(stream, writeMMIO(0x47FC, 0b0000'0000'1111, 0xffffffff)).Times(1);
     EXPECT_CALL(stream, writeMMIO(0x4820, 0b0000'0000'1100, 0xffffffff)).Times(1);
 
+    EXPECT_CALL(stream, writeMMIO(0x00004148, 0x0000000f, 0xffffffff)).Times(1);
     EXPECT_CALL(stream, writeMMIO(0x00004b80, 0xffff1001, 0xffffffff)).Times(1);
     EXPECT_CALL(stream, writeMMIO(0x00007000, 0xffff0000, 0xffffffff)).Times(1);
     EXPECT_CALL(stream, writeMMIO(0x00007004, 0xffff0000, 0xffffffff)).Times(1);

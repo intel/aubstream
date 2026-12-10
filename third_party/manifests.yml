@@ -13,7 +13,7 @@ components:
   aub_configs:
     branch: aub_configs
     dest_dir: aub_configs
-    revision: f76b4b25e7bffb2153019cc15e69c7d4832a0248
+    revision: 6b87a70c229a507143d797c267a13a6de1a428b3
     type: git
   infra:
     branch: master

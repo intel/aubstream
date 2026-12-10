@@ -7,7 +7,6 @@
 
 #include "aub_mem_dump/xe3p_core/command_streamer_helper_xe3p_core.h"
 #include "aub_mem_dump/page_table.h"
-#include "aub_mem_dump/page_table_pml5.h"
 #include "aubstream/product_family.h"
 
 namespace aub_stream {
@@ -54,6 +53,8 @@ struct GpuCri : public GpuXe3pCore {
 
             MMIOPair(0x000047FC, 0b0000'0000'0011), // PAT_ATS: PCIe ATS/PASID
             MMIOPair(0x00004820, 0b0000'0000'0000), // PTA_MODE: PPGTT
+
+            MMIOPair(0x00004148, 0x0000000f), // STATELESS_COMPRESSION_CTRL
         };
         return globalMMIOPlatformSpecific;
     };
