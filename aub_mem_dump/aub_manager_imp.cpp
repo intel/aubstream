@@ -297,6 +297,7 @@ void AubManagerImp::addComment(const char *message) {
 }
 
 HardwareContext *AubManagerImp::createHardwareContext(uint32_t device, uint32_t engine, uint32_t flags) {
+    std::lock_guard<std::mutex> lock(hwContextsMutex);
     HardwareContext *context = nullptr;
     if (streamMode == aub_stream::mode::null) {
         context = new NullHardwareContext();
@@ -308,12 +309,12 @@ HardwareContext *AubManagerImp::createHardwareContext(uint32_t device, uint32_t 
         context = new HardwareContextImp(device, *stream, csTraits, *ggtts[device], *ppgtts[device], group, flags);
     }
 
-    std::lock_guard<std::mutex> lock(hwContextsMutex);
     hwContexts.push_back(context);
 
     return context;
 }
 HardwareContext *AubManagerImp::createHardwareContext2(const CreateHardwareContext2Params &params, uint32_t device, uint32_t engine, uint32_t flags) {
+    std::lock_guard<std::mutex> lock(hwContextsMutex);
     HardwareContext *context = nullptr;
 
     if (streamMode == aub_stream::mode::null) {
@@ -349,7 +350,6 @@ HardwareContext *AubManagerImp::createHardwareContext2(const CreateHardwareConte
         context = contextImp;
     }
 
-    std::lock_guard<std::mutex> lock(hwContextsMutex);
     hwContexts.push_back(context);
 
     return context;
@@ -367,6 +367,7 @@ HardwareContext *AubManagerImp::createHardwareContext3(const HardwareContextPara
     uint32_t engine = params->engine;
     uint32_t flags = params->flags;
 
+    std::lock_guard<std::mutex> lock(hwContextsMutex);
     if (streamMode == aub_stream::mode::null) {
         context = new NullHardwareContext();
     } else {
@@ -401,29 +402,22 @@ HardwareContext *AubManagerImp::createHardwareContext3(const HardwareContextPara
         context = contextImp;
     }
 
-    std::lock_guard<std::mutex> lock(hwContextsMutex);
     hwContexts.push_back(context);
 
     return context;
 }
 
 bool AubManagerImp::releaseHardwareContext(HardwareContext *context) {
-    bool contextFound = false;
-    {
-        std::lock_guard<std::mutex> lock(hwContextsMutex);
+    std::lock_guard<std::mutex> lock(hwContextsMutex);
 
-        auto iter = std::find(hwContexts.begin(), hwContexts.end(), context);
-        if (iter != hwContexts.end()) {
-            hwContexts.erase(iter);
-            contextFound = true;
-        }
+    auto iter = std::find(hwContexts.begin(), hwContexts.end(), context);
+    if (iter == hwContexts.end()) {
+        return false;
     }
+    hwContexts.erase(iter);
 
-    if (contextFound) {
-        delete context;
-        return true;
-    }
-    return false;
+    delete context;
+    return true;
 }
 
 void AubManagerImp::writeMemory(uint64_t gfxAddress, const void *memory, size_t size, uint32_t memoryBanks,
