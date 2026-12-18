@@ -19,10 +19,19 @@
 namespace aub_stream {
 const size_t reservedGGTTSpace = 0x80000;
 
+// Below 4 GiB, platforms use the range from 3 GiB for MMIO (device BARs) instead of
+// system memory, so the GPU does not see system memory pages placed there.
+constexpr uint64_t lowMmioRangeStart = 0xC0000000;
+constexpr uint64_t lowMmioRangeEnd = 0x100000000;
+
 template <typename AddressType>
 struct SimpleAllocator {
     explicit SimpleAllocator(AddressType firstAddress)
         : nextAddress(firstAddress) {
+    }
+
+    SimpleAllocator(AddressType firstAddress, AddressType excludedRangeStart, AddressType excludedRangeEnd)
+        : nextAddress(firstAddress), excludedRangeStart(excludedRangeStart), excludedRangeEnd(excludedRangeEnd) {
     }
 
     virtual AddressType alignedAlloc(size_t size, AddressType alignment) {
@@ -40,8 +49,11 @@ struct SimpleAllocator {
             return physicalAddress;
         }
 
-        nextAddress += alignment - 1;
-        nextAddress &= ~(alignment - 1);
+        alignNextAddress(alignment);
+        if (nextAddress < excludedRangeEnd && nextAddress + AddressType(size) > excludedRangeStart) {
+            nextAddress = excludedRangeEnd;
+            alignNextAddress(alignment);
+        }
         auto physicalAddress = nextAddress;
         nextAddress += AddressType(size);
         usedAllocationsMap.insert({physicalAddress, size});
@@ -60,8 +72,15 @@ struct SimpleAllocator {
     virtual ~SimpleAllocator() = default;
 
   protected:
+    void alignNextAddress(AddressType alignment) {
+        nextAddress += alignment - 1;
+        nextAddress &= ~(alignment - 1);
+    }
+
     std::mutex mutex;
     AddressType nextAddress;
+    AddressType excludedRangeStart = 0;
+    AddressType excludedRangeEnd = 0;
 
     std::multimap<AddressType, size_t> usedAllocationsMap;
     std::multimap<AddressType, size_t> freeAllocationsMap;
@@ -77,7 +96,7 @@ struct PhysicalAddressAllocator {
 };
 
 struct PhysicalAddressAllocatorSimple : public PhysicalAddressAllocator {
-    PhysicalAddressAllocatorSimple() : mainAllocator(reservedGGTTSpace) {
+    PhysicalAddressAllocatorSimple() : mainAllocator(reservedGGTTSpace, lowMmioRangeStart, lowMmioRangeEnd) {
     }
 
     PhysicalAddressAllocatorSimple(uint32_t numberOfAllocators, uint64_t singleAllocatorSize, bool localMemorySupport);

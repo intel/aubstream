@@ -338,3 +338,37 @@ TEST(PhysicalAddressAllocator, givenSimpleAllocatorWhenDifferentSizeMemoryIsFree
     EXPECT_EQ(pointer2, pointer4);
     EXPECT_NE(pointer1, pointer4);
 }
+
+TEST(PhysicalAddressAllocator, givenPhysicalAllocatorWhenSystemMemoryReservationWouldOverlapLowMmioRangeThenItIsPlacedAboveIt) {
+    MockPhysicalAddressAllocatorSimple defaultAllocator;
+    MockPhysicalAddressAllocatorSimple allocatorWithBanks(2, 16ull * GB, true);
+
+    for (auto allocator : {&defaultAllocator, &allocatorWithBanks}) {
+        const size_t pageSize = 4096;
+        const size_t sizeBelowLowMmioRange = static_cast<size_t>(lowMmioRangeStart - reservedGGTTSpace - pageSize);
+
+        EXPECT_EQ(reservedGGTTSpace, allocator->reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, sizeBelowLowMmioRange, pageSize));
+        EXPECT_EQ(lowMmioRangeStart - pageSize, allocator->reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, pageSize, pageSize));
+        EXPECT_EQ(lowMmioRangeEnd, allocator->reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, pageSize, pageSize));
+        EXPECT_EQ(lowMmioRangeEnd + pageSize, allocator->reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, pageSize, pageSize));
+    }
+}
+
+TEST(PhysicalAddressAllocator, givenPhysicalAllocatorWhenSystemMemoryReservationCrossesLowMmioRangeStartThenItIsPlacedAboveIt) {
+    MockPhysicalAddressAllocatorSimple allocator;
+    const size_t pageSize = 4096;
+    const size_t sizeBelowLowMmioRange = static_cast<size_t>(lowMmioRangeStart - reservedGGTTSpace - pageSize);
+
+    EXPECT_EQ(reservedGGTTSpace, allocator.reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, sizeBelowLowMmioRange, pageSize));
+    EXPECT_EQ(lowMmioRangeEnd, allocator.reservePhysicalMemory(MemoryBank::MEMORY_BANK_SYSTEM, 2 * pageSize, pageSize));
+}
+
+TEST(PhysicalAddressAllocator, givenPhysicalAllocatorWithLocalMemorySupportWhenLocalMemoryReservationCrossesLowMmioRangeThenItIsNotMoved) {
+    MockPhysicalAddressAllocatorSimple allocator(1, 16ull * GB, true);
+    const size_t pageSize = 4096;
+    const uint64_t firstLocalAddress = 16ull * GB / 256;
+    const size_t sizeBelowLowMmioRange = static_cast<size_t>(lowMmioRangeStart - firstLocalAddress - pageSize);
+
+    EXPECT_EQ(firstLocalAddress, allocator.reservePhysicalMemory(MemoryBank::MEMORY_BANK_0, sizeBelowLowMmioRange, pageSize));
+    EXPECT_EQ(lowMmioRangeStart - pageSize, allocator.reservePhysicalMemory(MemoryBank::MEMORY_BANK_0, 2 * pageSize, pageSize));
+}

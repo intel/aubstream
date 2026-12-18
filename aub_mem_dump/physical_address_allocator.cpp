@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2023 Intel Corporation
+ * Copyright (C) 2022-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -10,7 +10,7 @@
 
 namespace aub_stream {
 
-PhysicalAddressAllocatorSimple::PhysicalAddressAllocatorSimple(uint32_t numberOfAllocators, uint64_t singleAllocatorSize, bool localMemorySupport) : mainAllocator(reservedGGTTSpace),
+PhysicalAddressAllocatorSimple::PhysicalAddressAllocatorSimple(uint32_t numberOfAllocators, uint64_t singleAllocatorSize, bool localMemorySupport) : mainAllocator(reservedGGTTSpace, lowMmioRangeStart, lowMmioRangeEnd),
                                                                                                                                                      numberOfAllocators(numberOfAllocators),
                                                                                                                                                      allocatorSize(singleAllocatorSize) {
     allocators.resize(numberOfAllocators);
