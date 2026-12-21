@@ -12,6 +12,7 @@
 #include "aub_mem_dump/memory_banks.h"
 #include "aub_mem_dump/page_table.h"
 #include "aub_mem_dump/page_table_walker.h"
+#include "aub_mem_dump/settings.h"
 #include "aub_mem_dump/tbx_stream.h"
 #include "aubstream/aubstream.h"
 #include "aubstream/hardware_context.h"
@@ -23,6 +24,7 @@
 #include "tests/unit_tests/mock_physical_address_allocator.h"
 #include "tests/unit_tests/mock_gpu.h"
 #include "tests/unit_tests/page_table_helper.h"
+#include "tests/variable_backup.h"
 
 #include "test.h"
 
@@ -58,6 +60,23 @@ TEST(AubManagerTest, givenNotSupportedGenWhenAubManagerIsCreatedThenNullptrIsRet
     auto aubManager = AubManager::create(internalOptions);
 
     EXPECT_EQ(nullptr, aubManager);
+}
+
+TEST(AubManagerTest, givenNoGlobalSettingsAndNotSupportedGenWhenAubManagerIsCreatedThenNullptrIsReturnedAndGlobalSettingsAreUnset) {
+    VariableBackup<Settings *> globalSettingsBackup(&globalSettings, nullptr);
+    AubManagerOptions internalOptions;
+    internalOptions.version = 0;
+    internalOptions.productFamily = 0;
+    internalOptions.devicesCount = defaultDeviceCount;
+    internalOptions.memoryBankSize = defaultHBMSizePerDevice;
+    internalOptions.stepping = defaultStepping;
+    internalOptions.localMemorySupported = true;
+    internalOptions.mode = mode::aubFile;
+    internalOptions.gpuAddressSpace = maxNBitValue(48);
+    auto aubManager = AubManager::create(internalOptions);
+
+    EXPECT_EQ(nullptr, aubManager);
+    EXPECT_EQ(nullptr, globalSettings);
 }
 
 TEST(AubManagerTest, givenSupportedProductFamilyWhenAubManagerIsCreatedThenValidPtrIsReturned) {

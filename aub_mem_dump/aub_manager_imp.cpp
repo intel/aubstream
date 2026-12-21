@@ -728,6 +728,8 @@ AubManager *AubManager::create(const struct AubManagerOptions &options, TbxConne
         }
         aubManager->releaseTbxConnection();
         delete aubManager;
+    } else if (globalSettings == settings.get()) {
+        globalSettings = nullptr;
     }
     return nullptr;
 }
