@@ -26,6 +26,7 @@ constexpr uint32_t tlbInvalidationDescriptorDword0 = 0x0CF7C;
 constexpr uint32_t tlbInvalidationDescriptorDword1 = 0x0CF80;
 constexpr uint32_t invalidateAllMappingsDescriptorDword0 = 0x1;
 constexpr uint32_t maxAckStatusReads = 11;
+constexpr uint32_t maxSocketAckStatusReads = 129;
 } // namespace
 
 using TlbInvalidationTest = CommandStreamerHelperTest;
@@ -62,6 +63,38 @@ HWTEST_F(TlbInvalidationTest, givenTlbInvalidationDescriptorSupportedAndAckPendi
     EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).WillOnce(Return(1u)).WillOnce(Return(1u)).WillOnce(Return(0u));
 
     gpu->invalidateAllTLBs(stream, 1);
+}
+
+HWTEST_F(TlbInvalidationTest, givenLiveTbxWhenAckOutlastsFileRetryLimitThenTheSameDescriptorCompletes, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
+    for (auto streamMode : {mode::tbx, mode::tbxShm, mode::tbxShm3, mode::tbxShm4}) {
+        SCOPED_TRACE(streamMode);
+        EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(streamMode));
+        EXPECT_CALL(stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
+        EXPECT_CALL(stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
+        uint32_t reads = 0;
+        EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxAckStatusReads + 1).WillRepeatedly([&](uint32_t) {
+            return ++reads > maxAckStatusReads ? 0u : 1u;
+        });
+        EXPECT_CALL(stream, registerPoll(_, _, _, _, _)).Times(0);
+        EXPECT_TRUE(gpu->invalidateAllTLBs(stream, 1));
+        ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(&stream));
+    }
+}
+
+HWTEST_F(TlbInvalidationTest, givenAubFileWithLiveTbxWhenAckArrivesOnLastRetryThenPollIsRecordedOnce, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
+    for (auto streamMode : {mode::aubFileAndTbx, mode::aubFileAndShm, mode::aubFileAndShm4}) {
+        SCOPED_TRACE(streamMode);
+        EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(streamMode));
+        EXPECT_CALL(stream, writeMMIO(tlbInvalidationDescriptorDword1, 0u, 0xffffffff)).Times(1);
+        EXPECT_CALL(stream, writeMMIO(tlbInvalidationDescriptorDword0, invalidateAllMappingsDescriptorDword0, 0xffffffff)).Times(1);
+        uint32_t reads = 0;
+        EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxSocketAckStatusReads).WillRepeatedly([&](uint32_t) {
+            return ++reads == maxSocketAckStatusReads ? 0u : 1u;
+        });
+        EXPECT_CALL(stream, registerPoll(tlbInvalidationDescriptorDword0, 1u, 0u, false, static_cast<uint32_t>(CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort))).Times(1);
+        EXPECT_TRUE(gpu->invalidateAllTLBs(stream, 1));
+        ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(&stream));
+    }
 }
 
 HWTEST_F(TlbInvalidationTest, givenTlbInvalidationDescriptorSupportedAndAckNeverReceivedWhenInvalidatingAllTlbsThenPollingStopsAfterMaxRetries, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
@@ -107,7 +140,7 @@ HWTEST_F(TlbInvalidationTest, givenRequestedTlbInvalidationWhenInvalidatingReque
 HWTEST_F(TlbInvalidationTest, givenRequestedTlbInvalidationAndAckNeverReceivedWhenInvalidatingRequestedTlbsThenRequestIsConsumed, HwMatcher::coreUsesAsidTlbInvalidationDescriptor) {
     EXPECT_CALL(stream, writeMMIO(_, _, _)).Times(::testing::AnyNumber());
     EXPECT_CALL(stream, getStreamMode()).WillRepeatedly(Return(mode::tbx));
-    EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxAckStatusReads).WillRepeatedly(Return(1u));
+    EXPECT_CALL(stream, readMMIO(tlbInvalidationDescriptorDword0)).Times(maxSocketAckStatusReads).WillRepeatedly(Return(1u));
 
     gpu->requestTlbInvalidation(1);
     gpu->invalidateRequestedTlbs(stream);

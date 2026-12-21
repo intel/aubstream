@@ -271,6 +271,7 @@ bool GpuXeCore::writeTlbInvalidationDescriptorAndWaitForAck(AubStream &stream, u
     constexpr uint32_t tlbInvalidationDescriptorRegister = 0x0CF7C;
     constexpr uint32_t tlbInvalidationPendingBit = 0b1;
     constexpr int maxAckPollRetries = 10;
+    constexpr int maxSocketAckPollRetries = 128;
 
     std::lock_guard<std::mutex> lock(tlbInvalidationMutex);
     for (auto dwordIndex = descriptorDwords.size(); dwordIndex > 0; --dwordIndex) {
@@ -278,7 +279,10 @@ bool GpuXeCore::writeTlbInvalidationDescriptorAndWaitForAck(AubStream &stream, u
     }
 
     uint32_t invalidationStatus = stream.readMMIO(mmioDevice + ackStatusRegister) & tlbInvalidationPendingBit;
-    int retries = maxAckPollRetries;
+    const auto streamMode = stream.getStreamMode();
+    // Shared-memory streams also send MMIO reads through the socket.
+    const bool socketTbx = IsAnyTbxMode(streamMode) || streamMode == mode::aubFileAndShm || streamMode == mode::aubFileAndShm4;
+    int retries = socketTbx ? maxSocketAckPollRetries : maxAckPollRetries;
     while (invalidationStatus != 0 && retries > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         invalidationStatus = stream.readMMIO(mmioDevice + ackStatusRegister) & tlbInvalidationPendingBit;
@@ -286,7 +290,7 @@ bool GpuXeCore::writeTlbInvalidationDescriptorAndWaitForAck(AubStream &stream, u
     }
 
     const bool acknowledged = invalidationStatus == 0;
-    if (acknowledged && IsAnyAubFileMode(stream.getStreamMode())) {
+    if (acknowledged && IsAnyAubFileMode(streamMode)) {
         stream.registerPoll(mmioDevice + ackStatusRegister, tlbInvalidationPendingBit, 0, false, CmdServicesMemTraceRegisterPoll::TimeoutActionValues::Abort);
     }
 
