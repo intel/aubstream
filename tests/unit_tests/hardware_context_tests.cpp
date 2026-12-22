@@ -25,8 +25,12 @@
 #include "tests/variable_backup.h"
 #include "test.h"
 #include "aub_mem_dump/memcpy_s.h"
+#include <algorithm>
 #include <memory>
 #include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
 
 using namespace aub_stream;
 using ::testing::_;
@@ -1323,6 +1327,136 @@ TEST_F(HardwareContextTest, givenRegisterBasedPollForCompletionWhenPollingForCom
 
     pollStream.pollResult = true;
     EXPECT_TRUE(context.pollForCompletionWithTimeout(timeoutMs));
+}
+
+TEST_F(HardwareContextTest, givenReleasedContextWhenNextContextIsInitializedThenItReusesGgttAddresses) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    auto context0 = std::make_unique<HardwareContextImp>(0, stream, csHelper, ggtt, ppgtt, 0);
+    context0->initialize();
+    const auto ring = context0->ggttRing;
+    const auto lrca = context0->ggttLRCA;
+    const auto fence = context0->ggttContextFence;
+    const auto ringData = context0->ringData;
+    const auto hwsp = context0->ggttGlobalHWSP;
+    context0.reset();
+
+    for (int i = 0; i < 10; i++) {
+        HardwareContextImp context(0, stream, csHelper, ggtt, ppgtt, 0);
+        context.initialize();
+        EXPECT_EQ(ring, context.ggttRing);
+        EXPECT_EQ(lrca, context.ggttLRCA);
+        EXPECT_EQ(fence, context.ggttContextFence);
+        EXPECT_EQ(ringData, context.ringData);
+        EXPECT_EQ(hwsp, context.ggttGlobalHWSP);
+    }
+}
+
+TEST_F(HardwareContextTest, givenContextsOnSameEngineThenGlobalHwspIsSharedAndNotFreedOnRelease) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    auto context0 = std::make_unique<HardwareContextImp>(0, stream, csHelper, ggtt, ppgtt, 0);
+    HardwareContextImp context1(0, stream, csHelper, ggtt, ppgtt, 0);
+    context0->initialize();
+    context1.initialize();
+    const auto hwsp = context0->ggttGlobalHWSP;
+    EXPECT_EQ(hwsp, context1.ggttGlobalHWSP);
+    EXPECT_NE(context0->ggttContextFence, context1.ggttContextFence);
+    EXPECT_NE(context0->ggttLRCA, context1.ggttLRCA);
+
+    context0.reset();
+
+    // HWS_PGA still points at the global HWSP, so no new allocation may land on it
+    HardwareContextImp context2(0, stream, csHelper, ggtt, ppgtt, 0);
+    context2.initialize();
+    EXPECT_EQ(hwsp, context2.ggttGlobalHWSP);
+    for (auto address : {context2.ggttContextFence, context2.ggttRing, context2.ggttLRCA, context2.ringData}) {
+        EXPECT_NE(hwsp, address);
+    }
+}
+
+TEST_F(HardwareContextTest, givenReleasedContextWhenInitializedAgainThenGlobalHwspIsMappedAgain) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    std::vector<std::string> comments;
+    ON_CALL(stream, addComment(_)).WillByDefault(::testing::Invoke([&](const char *message) { comments.push_back(message); }));
+
+    // AubManagerImp::close() + open() release and initialize contexts for a new AUB file
+    HardwareContextImp context(0, stream, csHelper, ggtt, ppgtt, 0);
+    context.initialize();
+    context.release();
+    context.initialize();
+
+    std::ostringstream hwspWrite;
+    hwspWrite << "ggtt: " << std::hex << std::showbase << context.ggttGlobalHWSP << " - ";
+    auto hwspWrites = std::count_if(comments.begin(), comments.end(), [&](const std::string &comment) {
+        return comment.rfind(hwspWrite.str(), 0) == 0;
+    });
+    EXPECT_EQ(2, hwspWrites);
+}
+
+TEST_F(HardwareContextTest, givenContextsOnDifferentEnginesThenEachEngineHasOwnGlobalHwsp) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper0 = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+    auto &csHelper1 = gpu->getCommandStreamerHelper(defaultDevice, ENGINE_BCS);
+    ASSERT_NE(csHelper0.mmioEngine, csHelper1.mmioEngine);
+
+    HardwareContextImp context0(0, stream, csHelper0, ggtt, ppgtt, 0);
+    HardwareContextImp context1(0, stream, csHelper1, ggtt, ppgtt, 0);
+    context0.initialize();
+    context1.initialize();
+    EXPECT_NE(context0.ggttGlobalHWSP, context1.ggttGlobalHWSP);
+}
+
+TEST_F(HardwareContextTest, givenReleasedContextWhenDestroyedThenAddressesReusedByAnotherContextAreNotFreedAgain) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    auto context0 = std::make_unique<HardwareContextImp>(0, stream, csHelper, ggtt, ppgtt, 0);
+    context0->initialize();
+    context0->release();
+
+    HardwareContextImp context1(0, stream, csHelper, ggtt, ppgtt, 0);
+    context1.initialize();
+    EXPECT_EQ(context0->ggttLRCA, context1.ggttLRCA);
+
+    // destructor calls release() again, it must not return context1's addresses
+    context0.reset();
+
+    HardwareContextImp context2(0, stream, csHelper, ggtt, ppgtt, 0);
+    context2.initialize();
+    EXPECT_NE(context1.ggttRing, context2.ggttRing);
+    EXPECT_NE(context1.ggttLRCA, context2.ggttLRCA);
+    EXPECT_NE(context1.ggttContextFence, context2.ggttContextFence);
+}
+
+TEST_F(HardwareContextTest, givenNotInitializedContextWhenReleasedThenNoGgttAddressIsFreed) {
+    GGTT ggtt(*gpu, &allocator, defaultMemoryBank);
+    PML4 ppgtt(*gpu, &allocator, defaultMemoryBank);
+    auto &csHelper = gpu->getCommandStreamerHelper(defaultDevice, defaultEngine);
+
+    HardwareContextImp context0(0, stream, csHelper, ggtt, ppgtt, 0);
+    context0.initialize();
+    {
+        HardwareContextImp notInitialized(0, stream, csHelper, ggtt, ppgtt, 0);
+    }
+
+    HardwareContextImp context1(0, stream, csHelper, ggtt, ppgtt, 0);
+    context1.initialize();
+    for (auto address : {context1.ggttContextFence, context1.ggttRing, context1.ggttLRCA}) {
+        EXPECT_NE(context0.ggttGlobalHWSP, address);
+        EXPECT_NE(context0.ggttContextFence, address);
+        EXPECT_NE(context0.ggttRing, address);
+        EXPECT_NE(context0.ggttLRCA, address);
+    }
 }
 
 TEST(NullHardwareContext, whenPollingForCompletionWithTimeoutThenTrueIsReturned) {

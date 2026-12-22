@@ -89,13 +89,19 @@ void HardwareContextImp::initialize() {
 
     csTraits.initializeEngineMMIO(stream);
 
-    // Initialize global HWSP
     const size_t sizeHWSP = 4096;
-    ggttGlobalHWSP = allocator.alignedAlloc(sizeHWSP, alignment);
 
     auto ggttLock = ggtt.obtainUniqueLock();
     csTraits.gpu->invalidateRequestedTlbs(stream);
 
+    // Initialize global HWSP, one per engine (HWS_PGA keeps pointing at it after a context is released)
+    auto globalHWSP = ggtt.globalHWSPs.find(mmioEngine);
+    if (globalHWSP == ggtt.globalHWSPs.end()) {
+        globalHWSP = ggtt.globalHWSPs.emplace(mmioEngine, allocator.alignedAlloc(sizeHWSP, alignment)).first;
+    }
+    ggttGlobalHWSP = globalHWSP->second;
+
+    // Map it on every initialize, a reopened AUB file needs the mapping too
     stream.writeMemory(
         &ggtt,
         ggttGlobalHWSP,
@@ -184,10 +190,22 @@ void HardwareContextImp::initialize() {
 }
 
 void HardwareContextImp::release() {
+    if (pLRCA) {
+        // Return per-context GGTT ranges so the next context reuses them and their page tables
+        auto &allocator = ggtt.gfxAddressAllocator;
+        allocator.alignedFree(ggttContextFence);
+        allocator.alignedFree(ggttRing);
+        allocator.alignedFree(ggttLRCA);
+        if (pRingData) {
+            allocator.alignedFree(ringData);
+        }
+    }
+
     delete[] pLRCA;
     pLRCA = nullptr;
 
     delete[] pRingData;
+    pRingData = nullptr;
     if (this->contextGroupId != std::numeric_limits<uint32_t>::max()) {
         contextGroup->contexts[this->contextGroupId] = nullptr;
 

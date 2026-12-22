@@ -483,6 +483,8 @@ struct GGTT : public PageTable {
     }
 
     SimpleAllocator<uint32_t> gfxAddressAllocator;
+    // mmioEngine -> GGTT address of the engine's global HWSP, shared by all its contexts
+    std::map<uint32_t, uint32_t> globalHWSPs;
     uint64_t gttTableOffset; // An offset into either System Memory or Local Memory base
     std::mutex mutex;
 };
